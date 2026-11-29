@@ -73,3 +73,25 @@ async def promote_staged_chunks(connection: asyncpg.Connection, tenant: UUID):
         """,
         tenant,
     )
+
+
+async def migrate_collection(
+    collection, connection: asyncpg.Connection, tenant: UUID, *, batch_size: int = 256
+) -> int:
+    """Stage and promote a quiescent collection into an empty tenant destination."""
+    async with connection.transaction():
+        await connection.execute("LOCK TABLE learnflow_vector.chunks IN SHARE ROW EXCLUSIVE MODE")
+        existing = await connection.fetchval(
+            "SELECT EXISTS (SELECT 1 FROM learnflow_vector.chunks WHERE tenant = $1)", tenant
+        )
+        if existing:
+            raise ValueError("Destination tenant already contains vector chunks")
+        await connection.execute("""
+            CREATE TEMP TABLE chunks (
+                tenant uuid, id text, body text, metadata jsonb, embedding vector,
+                PRIMARY KEY (tenant, id)
+            ) ON COMMIT DROP
+        """)
+        copied = await copy_collection(collection, connection, tenant, batch_size=batch_size)
+        await promote_staged_chunks(connection, tenant)
+        return copied

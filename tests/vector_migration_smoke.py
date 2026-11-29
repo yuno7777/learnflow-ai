@@ -11,7 +11,7 @@ import chromadb
 from learnflow.rag.pgvector_store import PgVectorStore
 from learnflow.rag.pgvector_reader import count_chunks, query_chunks
 from learnflow.rag.pgvector_writer import delete_chunks, delete_chunks_where, upsert_chunks
-from learnflow.rag.vector_migration import copy_collection, promote_staged_chunks
+from learnflow.rag.vector_migration import copy_collection, migrate_collection, promote_staged_chunks
 from learnflow.config import settings
 from learnflow.rag.vectorstore import VectorRecord, collection_name, get_vector_store, set_vector_store
 
@@ -203,6 +203,27 @@ async def verify():
         assert await store.count(isolated_tenant) == 1
     finally:
         await store.delete(isolated_tenant, ids=["a", "b"])
+    # Run the migration against an empty destination inside a rollback-only transaction.
+    migration_connection = await asyncpg.connect(os.environ["VECTOR_TEST_DSN"])
+    transaction = migration_connection.transaction()
+    await transaction.start()
+    try:
+        try:
+            await migrate_collection(collection, migration_connection, tenant)
+        except ValueError as exc:
+            assert "already contains" in str(exc)
+        else:
+            raise AssertionError("Existing destination should be rejected")
+        await migration_connection.execute(
+            "DELETE FROM learnflow_vector.chunks WHERE tenant = $1", tenant
+        )
+        assert await migrate_collection(collection, migration_connection, tenant, batch_size=1) == 1
+        assert await migration_connection.fetchval(
+            "SELECT count(*) FROM learnflow_vector.chunks WHERE tenant = $1", tenant
+        ) == 1
+    finally:
+        await transaction.rollback()
+        await migration_connection.close()
     assert collection.count() == 1
 
 
