@@ -12,7 +12,8 @@ from learnflow.rag.pgvector_store import PgVectorStore
 from learnflow.rag.pgvector_reader import count_chunks, query_chunks
 from learnflow.rag.pgvector_writer import delete_chunks, delete_chunks_where, upsert_chunks
 from learnflow.rag.vector_migration import copy_collection, promote_staged_chunks
-from learnflow.rag.vectorstore import VectorRecord, collection_name
+from learnflow.config import settings
+from learnflow.rag.vectorstore import VectorRecord, collection_name, get_vector_store, set_vector_store
 
 
 async def verify():
@@ -178,7 +179,14 @@ async def verify():
             await transaction.rollback()
     finally:
         await reader.close()
-    store = PgVectorStore(os.environ["VECTOR_TEST_DSN"])
+    previous_backend, previous_dsn = settings.vector_store_backend, settings.pgvector_dsn
+    settings.vector_store_backend = "pgvector"
+    settings.pgvector_dsn = os.environ["VECTOR_TEST_DSN"]
+    set_vector_store(None)
+    store = get_vector_store()
+    assert isinstance(store, PgVectorStore)
+    settings.vector_store_backend, settings.pgvector_dsn = previous_backend, previous_dsn
+    set_vector_store(None)
     isolated_tenant = UUID(int=314)
     try:
         await store.upsert(isolated_tenant, [

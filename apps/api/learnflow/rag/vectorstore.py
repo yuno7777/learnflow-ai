@@ -279,6 +279,12 @@ def set_vector_store(store: VectorStore | None) -> None:
 
 @lru_cache(maxsize=1)
 def _default_store() -> VectorStore:
+    if settings.vector_store_backend == "pgvector":
+        if not settings.pgvector_dsn:
+            raise ValueError("PGVECTOR_DSN is required when VECTOR_STORE_BACKEND is pgvector")
+        from .pgvector_store import PgVectorStore
+
+        return PgVectorStore(settings.pgvector_dsn)
     return ChromaVectorStore()
 
 
