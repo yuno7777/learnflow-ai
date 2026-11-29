@@ -253,3 +253,17 @@ async def test_conversation_history_is_persisted(client: AsyncClient, org_a: dic
         await client.get(f"/api/v1/conversations/{conversation_id}", headers=auth(org_a))
     ).json()
     assert len(detail["messages"]) == 4  # two user turns, two assistant turns
+
+
+async def test_upload_size_limit(client: AsyncClient, org_a: dict, monkeypatch: pytest.MonkeyPatch):
+    from learnflow.config import settings
+
+    kb_id = await _create_kb(client, org_a)
+    monkeypatch.setattr(settings, "max_upload_bytes", 8)
+    response = await client.post(
+        f"/api/v1/documents?knowledge_base_id={kb_id}",
+        headers=auth(org_a),
+        files={"file": ("large.md", b"x" * 1024, "text/markdown")},
+    )
+    assert response.status_code == 422
+    assert response.json()["error"]["message"] == "File too large"
