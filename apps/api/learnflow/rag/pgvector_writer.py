@@ -48,8 +48,11 @@ async def delete_chunks(connection: asyncpg.Connection, tenant: UUID, ids: list[
 
 
 async def delete_chunks_where(
-    connection: asyncpg.Connection, tenant: UUID, where: dict[str, Any],
-    *, ids: list[str] | None = None,
+    connection: asyncpg.Connection,
+    tenant: UUID,
+    where: dict[str, Any],
+    *,
+    ids: list[str] | None = None,
 ) -> None:
     """Delete chunks matching every metadata condition for one tenant."""
     if not where:

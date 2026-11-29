@@ -24,17 +24,26 @@ class PgVectorStore:
             await connection.close()
 
     async def query(
-        self, organization_id: UUID, embedding: list[float], *,
-        top_k: int, where: dict[str, Any] | None = None,
+        self,
+        organization_id: UUID,
+        embedding: list[float],
+        *,
+        top_k: int,
+        where: dict[str, Any] | None = None,
     ) -> list[Match]:
         connection = await asyncpg.connect(self.dsn)
         try:
-            return await query_chunks(connection, organization_id, embedding, top_k=top_k, where=where)
+            return await query_chunks(
+                connection, organization_id, embedding, top_k=top_k, where=where
+            )
         finally:
             await connection.close()
 
     async def delete(
-        self, organization_id: UUID, *, ids: list[str] | None = None,
+        self,
+        organization_id: UUID,
+        *,
+        ids: list[str] | None = None,
         where: dict[str, Any] | None = None,
     ) -> None:
         if not ids and not where:
