@@ -34,7 +34,9 @@ def main() -> None:
     dsn = os.environ.get("PGVECTOR_DSN")
     if not dsn:
         parser.error("PGVECTOR_DSN must be set")
-    copied = asyncio.run(migrate(args.tenant, args.chroma_host, args.chroma_port, dsn, args.batch_size))
+    copied = asyncio.run(
+        migrate(args.tenant, args.chroma_host, args.chroma_port, dsn, args.batch_size)
+    )
     print(f"Migrated {copied} chunks for tenant {args.tenant}")
 
 
