@@ -1,6 +1,7 @@
 """Write tenant-scoped chunks to the durable pgvector store."""
 
 import json
+from typing import Any
 from uuid import UUID
 
 import asyncpg
@@ -43,4 +44,30 @@ async def delete_chunks(connection: asyncpg.Connection, tenant: UUID, ids: list[
         "DELETE FROM learnflow_vector.chunks WHERE tenant = $1 AND id = ANY($2::text[])",
         tenant,
         ids,
+    )
+
+
+async def delete_chunks_where(
+    connection: asyncpg.Connection, tenant: UUID, where: dict[str, Any]
+) -> None:
+    """Delete chunks matching every metadata condition for one tenant."""
+    if not where:
+        raise ValueError("Refusing to delete without a metadata filter")
+    allowed = {
+        key: list(value) if isinstance(value, (list, tuple, set)) else [value]
+        for key, value in where.items()
+    }
+    await connection.execute(
+        """
+        DELETE FROM learnflow_vector.chunks
+        WHERE tenant = $1 AND NOT EXISTS (
+            SELECT 1 FROM jsonb_each($2::jsonb) AS filter(key, choices)
+            WHERE NOT EXISTS (
+                SELECT 1 FROM jsonb_array_elements(filter.choices) AS choice(value)
+                WHERE metadata -> filter.key = choice.value
+            )
+        )
+        """,
+        tenant,
+        json.dumps(allowed, allow_nan=False),
     )
