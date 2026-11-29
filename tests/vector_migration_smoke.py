@@ -8,9 +8,10 @@ from uuid import UUID
 import asyncpg
 import chromadb
 
-from learnflow.rag.pgvector_reader import query_chunks
+from learnflow.rag.pgvector_reader import count_chunks, query_chunks
+from learnflow.rag.pgvector_writer import upsert_chunks
 from learnflow.rag.vector_migration import copy_collection, promote_staged_chunks
-from learnflow.rag.vectorstore import collection_name
+from learnflow.rag.vectorstore import VectorRecord, collection_name
 
 
 async def verify():
@@ -123,6 +124,23 @@ async def verify():
             assert await query_chunks(reader, tenant, [1.0, 0.0], top_k=2, where=criteria) == []
         assert [m.score for m in matches] == [1.0, 0.0]
         assert await query_chunks(reader, UUID(int=2), [1.0, 0.0], top_k=2) == []
+        other_tenant = UUID(int=2)
+        transaction = reader.transaction()
+        await transaction.start()
+        try:
+            record = VectorRecord("handbook:0", [0.0, 1.0], "Separate handbook", {"page": 8})
+            await upsert_chunks(reader, other_tenant, [record])
+            replacement = VectorRecord(record.id, [1.0, 0.0], "Updated handbook", {"page": 9})
+            await upsert_chunks(reader, other_tenant, [replacement])
+            other_matches = await query_chunks(reader, other_tenant, [1.0, 0.0], top_k=1)
+            assert [(m.id, m.text, m.metadata, m.score) for m in other_matches] == [
+                (replacement.id, replacement.text, replacement.metadata, 1.0)
+            ]
+            assert await query_chunks(reader, tenant, [1.0, 0.0], top_k=2) == matches
+            assert await count_chunks(reader, other_tenant) == 1
+            assert await count_chunks(reader, tenant) == 2
+        finally:
+            await transaction.rollback()
     finally:
         await reader.close()
     assert collection.count() == 1
