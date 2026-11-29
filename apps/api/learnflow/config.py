@@ -37,6 +37,7 @@ HOW IT CONNECTS TO THE REST OF THE PROJECT:
 """
 
 from functools import lru_cache
+from typing import Literal
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -77,6 +78,8 @@ class Settings(BaseSettings):
 
     # 4. ChromaDB Vector Store:
     #    Consumed by: `learnflow/rag/vectorstore.py` to connect to Chroma's HTTP server.
+    vector_store_backend: Literal["chroma", "pgvector"] = "chroma"
+    pgvector_dsn: str | None = None
     chroma_host: str = "localhost"
     chroma_port: int = 8001
     # When set to a folder path, Chroma runs in-memory/embedded on disk (used during automated
