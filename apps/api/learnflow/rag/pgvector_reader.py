@@ -52,3 +52,11 @@ async def query_chunks(
         )
         for row in rows
     ]
+
+
+async def count_chunks(connection: asyncpg.Connection, tenant: UUID) -> int:
+    """Count all chunks belonging to the requested tenant."""
+    count: int = await connection.fetchval(
+        "SELECT count(*) FROM learnflow_vector.chunks WHERE tenant = $1", tenant
+    )
+    return count
