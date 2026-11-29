@@ -8,6 +8,7 @@ from uuid import UUID
 import asyncpg
 import chromadb
 
+from learnflow.rag.pgvector_writer import delete_chunks
 from learnflow.rag.pgvector_reader import query_chunks
 from learnflow.rag.vector_migration import copy_collection, promote_staged_chunks
 from learnflow.rag.vectorstore import collection_name
@@ -123,6 +124,18 @@ async def verify():
             assert await query_chunks(reader, tenant, [1.0, 0.0], top_k=2, where=criteria) == []
         assert [m.score for m in matches] == [1.0, 0.0]
         assert await query_chunks(reader, UUID(int=2), [1.0, 0.0], top_k=2) == []
+        transaction = reader.transaction()
+        await transaction.start()
+        try:
+            await delete_chunks(reader, UUID(int=2), ["handbook:0"])
+            assert await query_chunks(reader, tenant, [1.0, 0.0], top_k=2) == matches
+            await delete_chunks(reader, tenant, [])
+            assert await query_chunks(reader, tenant, [1.0, 0.0], top_k=2) == matches
+            await delete_chunks(reader, tenant, ["handbook:0"])
+            remaining = await query_chunks(reader, tenant, [1.0, 0.0], top_k=2)
+            assert [match.id for match in remaining] == ["appendix:0"]
+        finally:
+            await transaction.rollback()
     finally:
         await reader.close()
     assert collection.count() == 1
