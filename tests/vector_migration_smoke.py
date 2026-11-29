@@ -2,6 +2,7 @@
 import asyncio
 import json
 import os
+import sys
 from pathlib import Path
 from uuid import UUID
 
@@ -224,6 +225,35 @@ async def verify():
     finally:
         await transaction.rollback()
         await migration_connection.close()
+    command_tenant = UUID(int=315)
+    command_collection = client.get_or_create_collection(collection_name(command_tenant))
+    command_collection.add(
+        ids=["cli:0"], documents=["CLI fixture"], metadatas=[{"page": 4}], embeddings=[[1.0, 0.0]]
+    )
+    try:
+        env = dict(os.environ, PGVECTOR_DSN=os.environ["VECTOR_TEST_DSN"])
+        process = await asyncio.create_subprocess_exec(
+            sys.executable, "-m", "learnflow.rag.migrate_vectors",
+            "--tenant", str(command_tenant),
+            "--chroma-host", os.environ["CHROMA_HOST"],
+            "--chroma-port", os.environ["CHROMA_PORT"],
+            env=env, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+        )
+        stdout, stderr = await process.communicate()
+        assert process.returncode == 0, stderr.decode()
+        assert b"Migrated 1 chunks" in stdout
+        check = await asyncpg.connect(os.environ["VECTOR_TEST_DSN"])
+        try:
+            assert await check.fetchval(
+                "SELECT count(*) FROM learnflow_vector.chunks WHERE tenant = $1", command_tenant
+            ) == 1
+        finally:
+            await check.execute(
+                "DELETE FROM learnflow_vector.chunks WHERE tenant = $1", command_tenant
+            )
+            await check.close()
+    finally:
+        client.delete_collection(collection_name(command_tenant))
     assert collection.count() == 1
 
 
