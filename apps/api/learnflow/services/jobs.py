@@ -33,6 +33,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..config import settings
+from ..errors import Conflict
 from ..logging import get_logger
 from ..models import Job
 
@@ -88,6 +89,8 @@ async def enqueue(
     # 1. Check for existing idempotent job
     existing = await session.scalar(select(Job).where(Job.idempotency_key == idempotency_key))
     if existing is not None:
+        if existing.organization_id != organization_id:
+            raise Conflict("Idempotency key is already in use")
         log.info("job_idempotent_hit", kind=kind, job_id=str(existing.id))
         return existing
 
