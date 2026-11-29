@@ -48,7 +48,11 @@ async def delete_chunks(connection: asyncpg.Connection, tenant: UUID, ids: list[
 
 
 async def delete_chunks_where(
-    connection: asyncpg.Connection, tenant: UUID, where: dict[str, Any]
+    connection: asyncpg.Connection,
+    tenant: UUID,
+    where: dict[str, Any],
+    *,
+    ids: list[str] | None = None,
 ) -> None:
     """Delete chunks matching every metadata condition for one tenant."""
     if not where:
@@ -60,7 +64,7 @@ async def delete_chunks_where(
     await connection.execute(
         """
         DELETE FROM learnflow_vector.chunks
-        WHERE tenant = $1 AND NOT EXISTS (
+        WHERE tenant = $1 AND ($3::text[] IS NULL OR id = ANY($3::text[])) AND NOT EXISTS (
             SELECT 1 FROM jsonb_each($2::jsonb) AS filter(key, choices)
             WHERE NOT EXISTS (
                 SELECT 1 FROM jsonb_array_elements(filter.choices) AS choice(value)
@@ -70,4 +74,5 @@ async def delete_chunks_where(
         """,
         tenant,
         json.dumps(allowed, allow_nan=False),
+        ids,
     )

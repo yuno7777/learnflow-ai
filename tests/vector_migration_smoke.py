@@ -8,6 +8,7 @@ from uuid import UUID
 import asyncpg
 import chromadb
 
+from learnflow.rag.pgvector_store import PgVectorStore
 from learnflow.rag.pgvector_reader import count_chunks, query_chunks
 from learnflow.rag.pgvector_writer import delete_chunks, delete_chunks_where, upsert_chunks
 from learnflow.rag.vector_migration import copy_collection, promote_staged_chunks
@@ -177,6 +178,23 @@ async def verify():
             await transaction.rollback()
     finally:
         await reader.close()
+    store = PgVectorStore(os.environ["VECTOR_TEST_DSN"])
+    isolated_tenant = UUID(int=314)
+    try:
+        await store.upsert(isolated_tenant, [
+            VectorRecord("a", [1.0, 0.0], "A", {"page": 1}),
+            VectorRecord("b", [0.0, 1.0], "B", {"page": 2}),
+        ])
+        assert await store.count(isolated_tenant) == 2
+        assert [m.id for m in await store.query(
+            isolated_tenant, [1.0, 0.0], top_k=2, where={"page": 2}
+        )] == ["b"]
+        await store.delete(isolated_tenant, ids=["a"], where={"page": 2})
+        assert await store.count(isolated_tenant) == 2
+        await store.delete(isolated_tenant, ids=["b"], where={"page": 2})
+        assert await store.count(isolated_tenant) == 1
+    finally:
+        await store.delete(isolated_tenant, ids=["a", "b"])
     assert collection.count() == 1
 
 
