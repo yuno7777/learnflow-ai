@@ -155,6 +155,22 @@ async def ready(response: Response) -> dict[str, object]:
         except Exception as exc:
             checks["redis"] = f"error: {type(exc).__name__}"
 
+    if settings.vector_store_backend == "pgvector":
+        import asyncpg
+
+        connection = None
+        try:
+            if not settings.pgvector_dsn:
+                raise ValueError("PGVECTOR_DSN is required")
+            connection = await asyncpg.connect(settings.pgvector_dsn, timeout=5)
+            await connection.fetchval("SELECT 1 FROM learnflow_vector.chunks LIMIT 1")
+            checks["vector_store"] = "ok"
+        except Exception as exc:
+            checks["vector_store"] = f"error: {type(exc).__name__}"
+        finally:
+            if connection is not None:
+                await connection.close()
+
     healthy = all(v in ("ok", "disabled") for v in checks.values())
     if not healthy:
         response.status_code = 503  # Must return 503 so Kubernetes stops traffic routing
