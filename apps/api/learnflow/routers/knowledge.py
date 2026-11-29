@@ -173,7 +173,7 @@ async def upload_document(
 ) -> DocumentDetail:
     """Uploads a PDF, DOCX, CSV, or Markdown file and dispatches async background ingestion."""
     kb = await repo.get(KnowledgeBase, knowledge_base_id)
-    data = await file.read()
+    data = await file.read(settings.max_upload_bytes + 1)
 
     # 1. Validate magic bytes, extensions, and size limits
     suffix = extract_mod.validate_upload(
