@@ -94,4 +94,23 @@ async def migrate_collection(
         """)
         copied = await copy_collection(collection, connection, tenant, batch_size=batch_size)
         await promote_staged_chunks(connection, tenant)
+        mismatch = await connection.fetchval(
+            """
+            SELECT EXISTS (
+                SELECT 1
+                FROM pg_temp.chunks AS staged
+                FULL OUTER JOIN (
+                    SELECT tenant, id, body, metadata, embedding
+                    FROM learnflow_vector.chunks WHERE tenant = $1
+                ) AS target USING (tenant, id)
+                WHERE staged.id IS NULL OR target.id IS NULL
+                   OR staged.body IS DISTINCT FROM target.body
+                   OR staged.metadata IS DISTINCT FROM target.metadata
+                   OR staged.embedding IS DISTINCT FROM target.embedding
+            )
+            """,
+            tenant,
+        )
+        if mismatch:
+            raise RuntimeError("Promoted vectors do not match staged data")
         return copied
