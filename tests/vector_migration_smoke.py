@@ -218,6 +218,25 @@ async def verify():
         await migration_connection.execute(
             "DELETE FROM learnflow_vector.chunks WHERE tenant = $1", tenant
         )
+        await migration_connection.execute("""
+            CREATE FUNCTION pg_temp.corrupt_chunk() RETURNS trigger LANGUAGE plpgsql AS $corrupt$
+            BEGIN
+                NEW.body := 'corrupted';
+                RETURN NEW;
+            END; $corrupt$;
+            CREATE TRIGGER corrupt_chunk BEFORE INSERT ON learnflow_vector.chunks
+            FOR EACH ROW EXECUTE FUNCTION pg_temp.corrupt_chunk()
+        """)
+        try:
+            await migrate_collection(collection, migration_connection, tenant, batch_size=1)
+        except RuntimeError as exc:
+            assert "do not match" in str(exc)
+        else:
+            raise AssertionError("Corrupted promotion should fail")
+        assert await migration_connection.fetchval(
+            "SELECT count(*) FROM learnflow_vector.chunks WHERE tenant = $1", tenant
+        ) == 0
+        await migration_connection.execute("DROP TRIGGER corrupt_chunk ON learnflow_vector.chunks")
         assert await migrate_collection(collection, migration_connection, tenant, batch_size=1) == 1
         assert await migration_connection.fetchval(
             "SELECT count(*) FROM learnflow_vector.chunks WHERE tenant = $1", tenant
