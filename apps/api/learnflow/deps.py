@@ -205,6 +205,9 @@ async def get_principal(
     """
     if x_api_key:
         principal = await _principal_from_api_key(x_api_key, session)
+        required_scope = "read" if request.method in {"GET", "HEAD", "OPTIONS"} else "write"
+        if principal.api_key is None or required_scope not in principal.api_key.scopes:
+            raise Forbidden(f"API key lacks '{required_scope}' scope")
     elif credentials and credentials.scheme.lower() == "bearer":
         principal = await _principal_from_jwt(credentials.credentials, session, x_organization_id)
     else:

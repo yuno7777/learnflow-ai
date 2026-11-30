@@ -132,6 +132,13 @@ async def test_api_key_authenticates_and_is_scoped(client: AsyncClient, org_a: d
     response = await client.get("/api/v1/learners", headers={"X-API-Key": raw})
     assert response.status_code == 200
 
+    forbidden = await client.post(
+        "/api/v1/learners",
+        headers={"X-API-Key": raw},
+        json={"email": "scope@example.com", "full_name": "Scope Test"},
+    )
+    assert forbidden.status_code == 403
+
     revoked = await client.delete(f"/api/v1/api-keys/{created.json()['id']}", headers=auth(org_a))
     assert revoked.status_code == 204
     assert (await client.get("/api/v1/learners", headers={"X-API-Key": raw})).status_code == 401
