@@ -42,8 +42,8 @@ implemented and tested; everything below is not.
 
 - No MFA, no SSO (SAML/OIDC), no password reset flow — there is no mail server in the base
   setup, so new members get an explicitly-set initial password.
-- **API key scopes are stored but not enforced per route.** A key currently acts as
-  `org_admin` within its organization.
+- **API key scopes are broad.** `read` covers GET/HEAD/OPTIONS and `write` covers other
+  methods. Read-only POST endpoints require `write`. Resource-level scopes remain future work.
 - No virus scanning on uploads.
 - No field-level encryption at rest; delegated to disk or database encryption.
 - No per-tenant encryption keys, no data residency controls.
