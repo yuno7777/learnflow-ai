@@ -127,9 +127,15 @@ async def enqueue(
     return job
 
 
-async def start(session: AsyncSession, job_id: uuid.UUID) -> Job | None:
+async def start(
+    session: AsyncSession, job_id: uuid.UUID, organization_id: uuid.UUID, kind: str
+) -> Job | None:
     """Marks a job as running, increments attempt counter, and stamps start time."""
-    job = await session.get(Job, job_id)
+    job = await session.scalar(
+        select(Job).where(
+            Job.id == job_id, Job.organization_id == organization_id, Job.kind == kind
+        )
+    )
     if job is None:
         return None
     job.status = "running"

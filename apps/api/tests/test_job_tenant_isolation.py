@@ -18,3 +18,16 @@ async def test_idempotency_key_never_returns_another_tenants_job(session, monkey
     assert repeated.id == original.id
     with pytest.raises(Conflict):
         await jobs.enqueue(session, second_tenant, "example", idempotency_key="same-key")
+
+
+async def test_worker_rejects_mismatched_tenant_and_kind(session, monkeypatch):
+    monkeypatch.setattr(settings, "job_queue", "database")
+    tenant = uuid.uuid4()
+    job = await jobs.enqueue(session, tenant, "example", idempotency_key="worker-scope")
+    assert await jobs.start(session, job.id, uuid.uuid4(), "example") is None
+    assert await jobs.start(session, job.id, tenant, "other") is None
+    assert job.status == "queued"
+    assert job.attempts == 0
+    assert await jobs.start(session, job.id, tenant, "example") is job
+    assert job.status == "running"
+    assert job.attempts == 1
