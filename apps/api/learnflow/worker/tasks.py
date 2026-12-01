@@ -55,7 +55,7 @@ async def _run(job_id: str, organization_id: str, kind: str, body):
     failure: Exception | None = None
     result: Any = None
     async with session_scope() as session:
-        job = await job_service.start(session, uuid.UUID(job_id))
+        job = await job_service.start(session, uuid.UUID(job_id), uuid.UUID(organization_id), kind)
         if job is None:
             log.warning("job_missing", job_id=job_id, kind=kind)
             return {"error": "job_missing"}
