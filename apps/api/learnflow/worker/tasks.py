@@ -153,7 +153,13 @@ async def regenerate_module(
     async def body(session, gateway, job: Job) -> dict[str, Any]:
         course = await session.get(Course, uuid.UUID(course_id))
         module = await session.get(Module, uuid.UUID(module_id))
-        if course is None or module is None or str(course.organization_id) != organization_id:
+        if (
+            course is None
+            or module is None
+            or str(course.organization_id) != organization_id
+            or str(module.organization_id) != organization_id
+            or module.course_id != course.id
+        ):
             raise ValueError("Course or module not found in this organization")
         await regen(session, gateway, course, module, instructions)
         return {"module_id": str(module.id), "lessons": len(module.lessons)}
