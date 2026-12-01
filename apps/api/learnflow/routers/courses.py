@@ -312,6 +312,9 @@ async def update_lesson(
     """Updates lesson content, exercises, or title."""
     await repo.get(Course, course_id)
     lesson = await repo.get(Lesson, lesson_id)
+    module = await repo.get(Module, lesson.module_id)
+    if module.course_id != course_id:
+        raise NotFound("Lesson not found on this course")
     for field, value in body.model_dump(exclude_unset=True).items():
         setattr(lesson, field, value)
     await repo.flush()
