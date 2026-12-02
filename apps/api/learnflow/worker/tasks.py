@@ -64,7 +64,8 @@ async def _run(job_id: str, organization_id: str, kind: str, body):
             async with session.begin_nested():
                 result = await body(session, gateway, job)
         except Exception as exc:
-            # Persist failure details inside the transaction before re-raising
+            # Refresh state expired by savepoint rollback before recording the failure.
+            await session.refresh(job)
             await job_service.fail(session, job, f"{type(exc).__name__}: {exc}")
             failure = exc
         else:
