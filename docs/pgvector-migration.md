@@ -1,0 +1,41 @@
+# Chroma to pgvector migration
+
+This procedure migrates one tenant into an empty pgvector destination. It requires the
+`vector` extension and PostgreSQL privileges to create the schema and lock the chunks table.
+The migration holds a table-level write lock while copying, so schedule a maintenance window
+appropriate for the collection size.
+
+1. Back up both the Chroma volume and the PostgreSQL destination. Test restoring those backups
+   into isolated services before migration.
+2. Pause all ingestion, deletion, reindexing, and other writes to the tenant's Chroma collection.
+   Keep writes paused until migration and validation finish. A count check cannot detect all
+   mutations that keep the number of records unchanged.
+3. Provision the destination schema once, using `ops/pgvector/001_chunks.sql` against the
+   intended PostgreSQL database. Configure `PGVECTOR_DSN` for that database.
+4. Run the command for the existing tenant UUID:
+
+   ```sh
+   python -m learnflow.rag.migrate_vectors --tenant TENANT_UUID \
+     --chroma-host CHROMA_HOST --chroma-port 8001
+   ```
+
+   Supply the DSN through the environment. The command refuses a tenant whose destination
+   already contains chunks and rolls back the transfer if staging and destination differ.
+5. Compare tenant record counts, sample IDs, text, metadata, embeddings, and retrieval results
+   against the paused source. Verify tenant isolation and application health. The built-in
+   comparison checks staging against PostgreSQL; it does not independently prove that the
+   paused source was complete or unchanged.
+6. For a verified destination, set `VECTOR_STORE_BACKEND=pgvector` and `PGVECTOR_DSN` for
+   every API and worker process, then restart them consistently. Exercise upload, retrieval,
+   reindex, and deletion in a controlled environment before resuming traffic.
+
+## Rollback
+
+Before allowing pgvector writes, return all processes to `VECTOR_STORE_BACKEND=chroma` and
+restart them using the unchanged Chroma volume. Once pgvector has accepted writes, pausing
+traffic and reconciling those changes or restoring an appropriate backup is required before
+returning to Chroma. The current migration command does not copy changes back to Chroma.
+
+If a transfer fails, inspect the destination tenant before retrying. The command refuses
+non-empty destinations; restore or reconcile the destination using the verified backup and
+the deployment's change-management procedure before another attempt.
