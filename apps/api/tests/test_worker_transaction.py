@@ -28,6 +28,7 @@ async def test_failed_job_rolls_back_body_but_records_failure(sessionmaker_fixtu
     async def body(session, gateway, job):
         course = await session.get(Course, course_id)
         course.title = "Partial update"
+        await jobs.progress(session, job, 0.5, "Partial progress")
         await session.flush()
         raise RuntimeError("fixture failure")
 
@@ -40,4 +41,5 @@ async def test_failed_job_rolls_back_body_but_records_failure(sessionmaker_fixtu
         assert course.title == "Original"
         assert job.status == "retrying"
         assert job.attempts == 1
+        assert job.progress == 0.0
         assert "fixture failure" in job.error
