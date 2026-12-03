@@ -159,7 +159,9 @@ def _default_api_key_scopes() -> list[Literal["read", "write"]]:
 
 class APIKeyCreate(BaseModel):
     name: str = Field(min_length=2, max_length=120)
-    scopes: list[Literal["read", "write"]] = Field(default_factory=_default_api_key_scopes, min_length=1)
+    scopes: list[Literal["read", "write"]] = Field(
+        default_factory=_default_api_key_scopes, min_length=1
+    )
     expires_in_days: int | None = Field(default=None, ge=1, le=3650)
 
 
