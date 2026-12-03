@@ -24,3 +24,9 @@ async def test_api_key_creation_defaults_to_read(client: AsyncClient, org_a: dic
     )
     assert response.status_code == 201
     assert response.json()["scopes"] == ["read"]
+
+    key = response.json()["key"]
+    read = await client.get("/api/v1/learners", headers={"X-API-Key": key})
+    assert read.status_code == 200
+    write = await client.post("/api/v1/learners", headers={"X-API-Key": key}, json={})
+    assert write.status_code == 403
