@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, Field
@@ -153,9 +153,15 @@ class TicketOut(ORMModel):
     created_at: datetime
 
 
+def _default_api_key_scopes() -> list[Literal["read", "write"]]:
+    return ["read"]
+
+
 class APIKeyCreate(BaseModel):
     name: str = Field(min_length=2, max_length=120)
-    scopes: list[str] = Field(default_factory=lambda: ["read"])
+    scopes: list[Literal["read", "write"]] = Field(
+        default_factory=_default_api_key_scopes, min_length=1
+    )
     expires_in_days: int | None = Field(default=None, ge=1, le=3650)
 
 
