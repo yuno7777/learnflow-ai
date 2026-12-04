@@ -42,8 +42,8 @@ from .db import dispose_engine
 from .errors import install_error_handlers
 from .logging import configure_logging, get_logger
 from .middleware import RateLimitMiddleware, RequestContextMiddleware, UnitOfWorkMiddleware
-from .redis_client import close_redis, get_redis, redis_enabled
 from .rag.vectorstore import close_vector_store
+from .redis_client import close_redis, get_redis, redis_enabled
 from .routers import api_router
 
 # 1. Initialize logging before any requests arrive
