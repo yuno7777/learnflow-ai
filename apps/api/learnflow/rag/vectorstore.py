@@ -291,3 +291,13 @@ def _default_store() -> VectorStore:
 def get_vector_store() -> VectorStore:
     """Returns the active vector store singleton."""
     return _override or _default_store()
+
+
+async def close_vector_store() -> None:
+    """Close the initialized default store, if it owns connections."""
+    if _default_store.cache_info().currsize:
+        store = _default_store()
+        close = getattr(store, "close", None)
+        if close is not None:
+            await close()
+        _default_store.cache_clear()

@@ -42,6 +42,7 @@ from .db import dispose_engine
 from .errors import install_error_handlers
 from .logging import configure_logging, get_logger
 from .middleware import RateLimitMiddleware, RequestContextMiddleware, UnitOfWorkMiddleware
+from .rag.vectorstore import close_vector_store
 from .redis_client import close_redis, get_redis, redis_enabled
 from .routers import api_router
 
@@ -61,6 +62,7 @@ async def lifespan(app: FastAPI):
     yield
     # Shutdown sequence: drain network and connection pools cleanly
     await close_redis()
+    await close_vector_store()
     await dispose_engine()
     log.info("shutdown")
 
