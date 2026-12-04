@@ -24,6 +24,4 @@ async def test_workflow_worker_rejects_missing_or_foreign_workflow(monkeypatch, 
 
     monkeypatch.setattr(tasks, "_run", run_body)
     with pytest.raises(ValueError, match="Workflow not found"):
-        await tasks.run_workflow(
-            {}, str(uuid.uuid4()), str(tenant), execution_id=str(uuid.uuid4())
-        )
+        await tasks.run_workflow({}, str(uuid.uuid4()), str(tenant), execution_id=str(uuid.uuid4()))
