@@ -32,6 +32,7 @@ from ..config import settings
 from ..db import dispose_engine, session_scope
 from ..logging import configure_logging, get_logger
 from ..models import ExecutionStatus, Organization, TriggerType, Workflow, WorkflowExecution
+from ..rag.vectorstore import close_vector_store
 from ..services import jobs as job_service
 from .tasks import (
     evaluate_submission,
@@ -139,6 +140,7 @@ async def startup(ctx: dict) -> None:
 async def shutdown(ctx: dict) -> None:
     """Worker shutdown hook: closes Redis pools and database engines."""
     await job_service.close_arq()
+    await close_vector_store()
     await dispose_engine()
     log.info("worker_shutdown")
 

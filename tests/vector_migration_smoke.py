@@ -194,7 +194,7 @@ async def verify():
             VectorRecord("a", [1.0, 0.0], "A", {"page": 1}),
             VectorRecord("b", [0.0, 1.0], "B", {"page": 2}),
         ])
-        assert await store.count(isolated_tenant) == 2
+        assert await asyncio.gather(*(store.count(isolated_tenant) for _ in range(4))) == [2] * 4
         assert [m.id for m in await store.query(
             isolated_tenant, [1.0, 0.0], top_k=2, where={"page": 2}
         )] == ["b"]
@@ -204,6 +204,9 @@ async def verify():
         assert await store.count(isolated_tenant) == 1
     finally:
         await store.delete(isolated_tenant, ids=["a", "b"])
+        await store.close()
+        assert await store.count(isolated_tenant) == 0
+        await store.close()
     # Run the migration against an empty destination inside a rollback-only transaction.
     migration_connection = await asyncpg.connect(os.environ["VECTOR_TEST_DSN"])
     transaction = migration_connection.transaction()

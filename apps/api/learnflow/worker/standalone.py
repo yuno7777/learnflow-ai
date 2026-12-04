@@ -35,6 +35,7 @@ from ..config import settings
 from ..db import dispose_engine, session_scope
 from ..logging import configure_logging, get_logger
 from ..models import Job
+from ..rag.vectorstore import close_vector_store
 from . import tasks
 
 log = get_logger("worker")
@@ -149,6 +150,7 @@ async def main() -> None:
     try:
         await run_forever()
     finally:
+        await close_vector_store()
         await dispose_engine()
         log.info("standalone_worker_stopped")
 
