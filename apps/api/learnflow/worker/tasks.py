@@ -246,6 +246,8 @@ async def run_workflow(
         if execution is None or str(execution.organization_id) != organization_id:
             raise ValueError("Execution not found in this organization")
         workflow = await session.get(Workflow, execution.workflow_id)
+        if workflow is None or str(workflow.organization_id) != organization_id:
+            raise ValueError("Workflow not found in this organization")
         execution = await run(session, execution, workflow, gateway)
         if execution.status.value == "failed":
             raise RuntimeError(execution.error or "Workflow failed")
