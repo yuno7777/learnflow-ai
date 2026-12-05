@@ -375,7 +375,7 @@ async def grant_access(
         session.add(user)
         await session.flush()
     elif body.password:
-        user.password_hash = hash_password(body.password)
+        raise Conflict("An existing account cannot receive a new password through learner access")
 
     membership = await session.scalar(
         select(OrganizationMember).where(
