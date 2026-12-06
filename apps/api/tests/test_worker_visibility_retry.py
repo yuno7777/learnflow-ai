@@ -47,9 +47,7 @@ async def test_missing_job_is_retried_and_then_executed(client, org_a, session, 
     assert executions == 1
 
 
-async def test_retry_does_not_run_a_job_for_the_wrong_tenant_or_kind(
-    client, org_a, org_b, session
-):
+async def test_retry_does_not_run_a_job_for_the_wrong_tenant_or_kind(client, org_a, org_b, session):
     tenant = uuid.UUID(org_a["organization_id"])
     job = Job(
         organization_id=tenant,
