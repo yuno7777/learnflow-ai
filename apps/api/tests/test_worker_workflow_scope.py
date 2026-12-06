@@ -19,7 +19,7 @@ async def test_workflow_worker_rejects_missing_or_foreign_workflow(monkeypatch, 
         async def get(self, model, key):
             return execution if model is WorkflowExecution else workflow
 
-    async def run_body(job_id, organization_id, kind, body):
+    async def run_body(job_id, organization_id, kind, body, *, ctx):
         return await body(Session(), None, None)
 
     monkeypatch.setattr(tasks, "_run", run_body)

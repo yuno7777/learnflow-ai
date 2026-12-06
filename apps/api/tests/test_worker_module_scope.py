@@ -26,7 +26,7 @@ async def test_regeneration_rejects_mismatched_module(
         async def get(self, model, key):
             return course if model is Course else module
 
-    async def run_body(job_id, organization_id, kind, body):
+    async def run_body(job_id, organization_id, kind, body, *, ctx):
         return await body(Session(), None, None)
 
     monkeypatch.setattr(tasks, "_run", run_body)
