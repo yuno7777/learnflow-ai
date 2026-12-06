@@ -257,31 +257,39 @@ async def update_progress(
     if enrollment is None:
         raise NotFound("Learner is not enrolled in that course")
 
-    completed = {str(x) for x in enrollment.completed_lesson_ids}
+    lesson_ids = {
+        str(lesson_id)
+        for lesson_id in (
+            await session.execute(
+                select(Lesson.id)
+                .join(Module, Module.id == Lesson.module_id)
+                .where(
+                    Module.course_id == course_id,
+                    Module.organization_id == repo.organization_id,
+                    Lesson.organization_id == repo.organization_id,
+                )
+            )
+        ).scalars()
+    }
+    if str(body.lesson_id) not in lesson_ids:
+        raise NotFound("Lesson not found on this course")
+
+    # Discard historical IDs from deleted or unrelated lessons before calculating progress.
+    completed = {str(x) for x in enrollment.completed_lesson_ids} & lesson_ids
     if body.completed:
         completed.add(str(body.lesson_id))
     else:
         completed.discard(str(body.lesson_id))
     enrollment.completed_lesson_ids = sorted(completed)
 
-    total_lessons = len(
-        (
-            await session.execute(
-                select(Lesson.id)
-                .join(Module, Module.id == Lesson.module_id)
-                .where(
-                    Module.course_id == course_id, Lesson.organization_id == repo.organization_id
-                )
-            )
-        )
-        .scalars()
-        .all()
+    all_completed = len(completed) == len(lesson_ids)
+    enrollment.progress = (
+        1.0 if all_completed else min(round(len(completed) / len(lesson_ids), 3), 0.999)
     )
-    enrollment.progress = round(len(completed) / total_lessons, 3) if total_lessons else 0.0
     learner.last_active_at = datetime.now(UTC)
 
     # If completed all lessons, emit course.completed event
-    if enrollment.progress >= 1.0 and enrollment.completed_at is None:
+    if all_completed and enrollment.completed_at is None:
         enrollment.completed_at = datetime.now(UTC)
         enrollment.status = "completed"
         await events.emit(
@@ -293,6 +301,9 @@ async def update_progress(
             course_id=course_id,
             idempotency_key=f"{learner.id}:{course_id}",
         )
+    elif not all_completed and enrollment.status == "completed":
+        enrollment.completed_at = None
+        enrollment.status = "active"
     await repo.flush()
     course = await repo.get(Course, course_id)
     return EnrollmentOut(
