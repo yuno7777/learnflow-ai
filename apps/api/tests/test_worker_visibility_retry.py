@@ -1,0 +1,75 @@
+"""ARQ retries delivery that arrives before the job ledger is visible."""
+
+import uuid
+
+import pytest
+from arq import Retry
+
+from learnflow.models import Job
+from learnflow.services import jobs
+from learnflow.worker import tasks
+
+
+async def test_missing_job_is_retried_and_then_executed(client, org_a, session, monkeypatch):
+    tenant = uuid.UUID(org_a["organization_id"])
+    job = Job(
+        organization_id=tenant,
+        kind="example",
+        status="queued",
+        idempotency_key="visibility-race",
+        payload={},
+    )
+    session.add(job)
+    await session.commit()
+    original_start = jobs.start
+    calls = 0
+    executions = 0
+
+    async def delayed_start(*args):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return None
+        return await original_start(*args)
+
+    async def body(_session, _gateway, _job):
+        nonlocal executions
+        executions += 1
+        return {"ok": True}
+
+    monkeypatch.setattr(jobs, "start", delayed_start)
+    with pytest.raises(Retry):
+        await tasks._run(str(job.id), str(tenant), "example", body, ctx={"job_try": 1})
+    assert executions == 0
+
+    result = await tasks._run(str(job.id), str(tenant), "example", body, ctx={"job_try": 2})
+    assert result == {"ok": True}
+    assert executions == 1
+
+
+async def test_retry_does_not_run_a_job_for_the_wrong_tenant_or_kind(
+    client, org_a, org_b, session
+):
+    tenant = uuid.UUID(org_a["organization_id"])
+    job = Job(
+        organization_id=tenant,
+        kind="example",
+        status="queued",
+        idempotency_key="retry-scope",
+        payload={},
+    )
+    session.add(job)
+    await session.commit()
+
+    async def body(*_args):
+        pytest.fail("An out-of-scope job must not execute")
+
+    for target_tenant, kind in (
+        (uuid.UUID(org_b["organization_id"]), "example"),
+        (tenant, "other"),
+    ):
+        with pytest.raises(Retry):
+            await tasks._run(str(job.id), str(target_tenant), kind, body, ctx={"job_try": 1})
+    await session.refresh(job)
+    assert job.status == "queued"
+    assert job.attempts == 0
