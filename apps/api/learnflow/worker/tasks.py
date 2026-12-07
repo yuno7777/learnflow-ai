@@ -66,6 +66,9 @@ async def _run(job_id: str, organization_id: str, kind: str, body, *, ctx: dict)
             if "job_try" in ctx:
                 raise Retry(defer=min(2 ** (ctx["job_try"] - 1), 10))
             return {"error": "job_missing"}
+        if job.status in job_service.TERMINAL_STATUSES:
+            log.info("job_already_finished", job_id=job_id, kind=kind, status=job.status)
+            return job.result if job.status == "succeeded" else {"error": "job_failed"}
         gateway = AIGateway(session, uuid.UUID(organization_id))
         try:
             result = await body(session, gateway, job)

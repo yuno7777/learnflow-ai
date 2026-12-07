@@ -71,3 +71,33 @@ async def test_retry_does_not_run_a_job_for_the_wrong_tenant_or_kind(client, org
     await session.refresh(job)
     assert job.status == "queued"
     assert job.attempts == 0
+
+
+@pytest.mark.parametrize(
+    ("status", "expected_result"),
+    [("succeeded", {"ok": True}), ("failed", {"error": "job_failed"})],
+)
+async def test_redelivery_does_not_restart_a_terminal_job(
+    client, org_a, session, status, expected_result
+):
+    tenant = uuid.UUID(org_a["organization_id"])
+    job = Job(
+        organization_id=tenant,
+        kind="example",
+        status=status,
+        idempotency_key="terminal-delivery",
+        attempts=1,
+        result={"ok": True} if status == "succeeded" else {},
+    )
+    session.add(job)
+    await session.commit()
+
+    async def body(*_args):
+        pytest.fail("A terminal job must not execute again")
+
+    result = await tasks._run(str(job.id), str(tenant), "example", body, ctx={"job_try": 2})
+
+    assert result == expected_result
+    await session.refresh(job)
+    assert job.status == status
+    assert job.attempts == 1
