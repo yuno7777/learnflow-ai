@@ -21,10 +21,12 @@ appropriate for the collection size.
 
    Supply the DSN through the environment. The command refuses a tenant whose destination
    already contains chunks and rolls back the transfer if staging and destination differ.
-5. Compare tenant record counts, sample IDs, text, metadata, embeddings, and retrieval results
-   against the paused source. Verify tenant isolation and application health. The built-in
-   comparison checks staging against PostgreSQL; it does not independently prove that the
-   paused source was complete or unchanged.
+5. Keep writes paused on both stores. Run the same command with `--verify-only` before cutover
+   and after restoring a backup. It stages the current source in a temporary table and compares
+   every chunk ID, text, metadata value, and embedding for the selected tenant. It fails on
+   missing, extra, or changed chunks without modifying stored vectors. The source must remain
+   quiescent while it is read in pages. Separately verify retrieval ranking, tenant isolation,
+   and application health.
 6. For a verified destination, set `VECTOR_STORE_BACKEND=pgvector` and `PGVECTOR_DSN` for
    every API and worker process, then restart them consistently. Exercise upload, retrieval,
    reindex, and deletion in a controlled environment before resuming traffic.

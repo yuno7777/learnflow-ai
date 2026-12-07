@@ -75,26 +75,22 @@ async def promote_staged_chunks(connection: asyncpg.Connection, tenant: UUID):
     )
 
 
-async def migrate_collection(
-    collection, connection: asyncpg.Connection, tenant: UUID, *, batch_size: int = 256
-) -> int:
-    """Stage and promote a quiescent collection into an empty tenant destination."""
-    async with connection.transaction():
-        await connection.execute("LOCK TABLE learnflow_vector.chunks IN SHARE ROW EXCLUSIVE MODE")
-        existing = await connection.fetchval(
-            "SELECT EXISTS (SELECT 1 FROM learnflow_vector.chunks WHERE tenant = $1)", tenant
-        )
-        if existing:
-            raise ValueError("Destination tenant already contains vector chunks")
-        await connection.execute("""
-            CREATE TEMP TABLE chunks (
-                tenant uuid, id text, body text, metadata jsonb, embedding vector,
-                PRIMARY KEY (tenant, id)
-            ) ON COMMIT DROP
-        """)
-        copied = await copy_collection(collection, connection, tenant, batch_size=batch_size)
-        await promote_staged_chunks(connection, tenant)
-        mismatch = await connection.fetchval(
+async def _stage_collection(collection, connection, tenant, batch_size):
+    await connection.execute("""
+        CREATE TEMP TABLE chunks (
+            tenant uuid, id text, body text, metadata jsonb, embedding vector,
+            PRIMARY KEY (tenant, id)
+        ) ON COMMIT DROP
+    """)
+    copied = await copy_collection(collection, connection, tenant, batch_size=batch_size)
+    if await connection.fetchval("SELECT count(*) FROM pg_temp.chunks") != copied:
+        raise RuntimeError("Source returned duplicate chunk IDs during staging")
+    return copied
+
+
+async def _staged_chunks_differ(connection: asyncpg.Connection, tenant: UUID) -> bool:
+    return bool(
+        await connection.fetchval(
             """
             SELECT EXISTS (
                 SELECT 1
@@ -111,6 +107,33 @@ async def migrate_collection(
             """,
             tenant,
         )
-        if mismatch:
+    )
+
+
+async def verify_collection(
+    collection, connection: asyncpg.Connection, tenant: UUID, *, batch_size: int = 256
+) -> int:
+    """Compare a quiescent source collection to one tenant without changing stored chunks."""
+    async with connection.transaction():
+        copied = await _stage_collection(collection, connection, tenant, batch_size)
+        if await _staged_chunks_differ(connection, tenant):
+            raise RuntimeError("Destination vectors do not match the source collection")
+        return copied
+
+
+async def migrate_collection(
+    collection, connection: asyncpg.Connection, tenant: UUID, *, batch_size: int = 256
+) -> int:
+    """Stage and promote a quiescent collection into an empty tenant destination."""
+    async with connection.transaction():
+        await connection.execute("LOCK TABLE learnflow_vector.chunks IN SHARE ROW EXCLUSIVE MODE")
+        existing = await connection.fetchval(
+            "SELECT EXISTS (SELECT 1 FROM learnflow_vector.chunks WHERE tenant = $1)", tenant
+        )
+        if existing:
+            raise ValueError("Destination tenant already contains vector chunks")
+        copied = await _stage_collection(collection, connection, tenant, batch_size)
+        await promote_staged_chunks(connection, tenant)
+        if await _staged_chunks_differ(connection, tenant):
             raise RuntimeError("Promoted vectors do not match staged data")
         return copied
