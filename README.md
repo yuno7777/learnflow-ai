@@ -6,14 +6,26 @@ assessments from it, grade written answers under human supervision, and automate
 follow-up work through n8n — with token cost, latency and failure rates visible throughout.
 
 ```
-Next.js 15 (App Router, TS)  ──REST/SSE──►  FastAPI  ──►  PostgreSQL   (tenant-scoped)
+Next.js 16 (App Router, TS)  ──REST/SSE──►  FastAPI  ──►  PostgreSQL   (tenant-scoped)
                                               │  │  │
-                                              │  │  └──►  ChromaDB     (collection per org)
+                                              │  │  └──►  ChromaDB or pgvector
                                               │  └─────►  Redis ──► ARQ worker
                                               └────────►  n8n  (signed webhooks + callbacks)
 ```
 
 ---
+
+## Enterprise rollout
+
+LearnFlow supports a local demo with the staff dashboard, learner portal, document ingestion,
+citation-backed retrieval, and reviewable assessments. Follow the
+[enterprise rollout tracker](https://github.com/yuno7777/learnflow-ai/issues/1) for the status
+of durable job dispatch, SSO and provisioning, object storage, release readiness, and the
+enterprise pilot.
+
+CI covers the bootstrap on Windows, macOS, and Linux. Linux jobs build the images, check
+PostgreSQL migrations, and rehearse vector persistence and backup restore. Full-stack testing
+across all supported OS and CPU combinations is tracked separately in the rollout.
 
 ## Quick start
 
@@ -24,7 +36,9 @@ python scripts/dev.py up
 ```
 
 Use `py -3 scripts/dev.py up` in Windows PowerShell or `python3 scripts/dev.py up`
-on macOS or Linux if `python` is unavailable. Install Python 3.11+ and Docker Compose v2 first.
+on macOS or Linux if `python` is unavailable. Install Python 3.11+ and start Docker with
+Compose v2 first. To check your setup, run `python scripts/dev.py init` followed by
+`python scripts/dev.py doctor` using the Python launcher for your platform.
 
 Seven services come up: `postgres`, `redis`, `chromadb`, `api`, `worker`, `web`, `n8n`.
 Dependency ordering is enforced with real health checks, and migrations run as their own
@@ -59,14 +73,15 @@ marked. Login routes by role — a learner never lands on the admin dashboard.
 
 **No API key is required to start.** `LLM_PROVIDER=mock` runs a deterministic offline
 provider that synthesises schema-valid structured output and hash-based embeddings, so the
-whole platform — including RAG retrieval quality — works end to end with nothing configured.
-Set `LLM_PROVIDER=openai` and `OPENAI_API_KEY` when you want real models.
+core workflows can run locally without a model service. Use real providers to evaluate
+production answer and retrieval quality. Set `LLM_PROVIDER=openai` and `OPENAI_API_KEY`
+to use OpenAI for generation.
 
 ---
 
 ## What is actually implemented
 
-Everything below is exercised by the test suite (59 backend tests, 10 frontend tests).
+See the [CI workflow](.github/workflows/ci.yml) for the backend, frontend, integration, and image checks.
 
 ### Knowledge base and RAG
 - Upload PDF, DOCX, TXT, Markdown, CSV. Files are validated against their **magic bytes**,
@@ -137,8 +152,9 @@ Everything below is exercised by the test suite (59 backend tests, 10 frontend t
 - Tenant isolation lives in the **data layer**: the repository refuses to build a query
   against a tenant-scoped model without an organization filter, and stamps the tenant id on
   every write. Cross-tenant reads return 404, indistinguishable from "does not exist".
-- Vectors are isolated by **collection per organization**, not by a metadata filter that can
-  be forgotten.
+- Chroma uses a separate collection per organization. The opt-in pgvector backend runs
+  queries and updates within the selected tenant. Chroma remains the default during the
+  [migration rollout](https://github.com/yuno7777/learnflow-ai/issues/7).
 - Six roles with a server-side permission map, JWT access tokens, single-use rotating refresh
   tokens, hashed API keys shown exactly once, per-principal rate limiting, audit logging, and
   secret redaction before anything reaches a log sink.
@@ -161,8 +177,8 @@ learnflow-ai/
 │   │   │   ├── services/       repository, jobs, generation, evaluation, audit
 │   │   │   └── worker/         ARQ tasks and cron
 │   │   ├── alembic/            migrations
-│   │   └── tests/              59 backend tests
-│   └── web/                    Next.js 15 frontend
+│   │   └── tests/              backend tests
+│   └── web/                    Next.js 16 frontend
 │       ├── app/dashboard/      staff dashboard
 │       └── app/learn/          learner portal
 ├── automation/n8n-workflows/   5 importable workflow JSON files
@@ -184,6 +200,8 @@ learnflow-ai/
 | [Environment variables](docs/environment.md) | Every setting, what it does, what breaks |
 | [API](docs/api.md) | Endpoint reference with request/response examples |
 | [RAG architecture](docs/rag.md) | Ingestion, chunking, hybrid retrieval, grounding |
+| [pgvector migration](docs/pgvector-migration.md) | Backups, tenant migration, verification, and rollback |
+| [Enterprise rollout](https://github.com/yuno7777/learnflow-ai/issues/1) | Verified milestones and remaining work |
 | [n8n integration](docs/n8n.md) | Importing workflows, signing, callbacks |
 | [Database schema](docs/database.md) | Tables, relationships, tenancy rules |
 | [Security](docs/security.md) | Authentication flow, RBAC, webhook signing, threat notes |
@@ -199,14 +217,14 @@ learnflow-ai/
 ```bash
 # Backend
 cd apps/api
-python -m venv .venv && .venv/bin/pip install -e ".[dev]"
+python -m venv .venv && .venv/bin/pip install -c constraints.txt -e ".[dev]"
 .venv/bin/ruff check learnflow tests
 .venv/bin/mypy learnflow
 .venv/bin/pytest -q
 
 # Frontend
-cd apps/web
-npm install
+cd ../../apps/web
+npm ci
 npm run lint && npm run typecheck && npm test && npm run build
 ```
 
