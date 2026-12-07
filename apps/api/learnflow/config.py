@@ -75,6 +75,8 @@ class Settings(BaseSettings):
     # 3. Job Queue mode: "arq" (uses Redis) or "database" (polls `jobs` table via standalone
     # worker).
     job_queue: str = "arq"
+    # Use committed job rows for all ARQ publishes and skip Redis inside the request.
+    arq_defer_dispatch: bool = False
 
     # 4. ChromaDB Vector Store:
     #    Consumed by: `learnflow/rag/vectorstore.py` to connect to Chroma's HTTP server.

@@ -10,6 +10,7 @@ x-api-env: &api-env
   ENVIRONMENT: ${ENVIRONMENT:-development}
   DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-learnflow}:${POSTGRES_PASSWORD:-learnflow}@postgres:5432/${POSTGRES_DB:-learnflow}
   REDIS_URL: redis://redis:6379/0
+  ARQ_DEFER_DISPATCH: ${ARQ_DEFER_DISPATCH:-false}
   CHROMA_HOST: chromadb
   CHROMA_PORT: 8000
   JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}

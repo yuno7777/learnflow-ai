@@ -6,6 +6,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from arq import Worker
+from learnflow.config import settings
 from learnflow.db import dispose_engine, session_scope
 from learnflow.models import Document, DocumentChunk, Job, KnowledgeBase, Organization
 from learnflow.services import jobs
@@ -63,9 +64,10 @@ async def verify_job(*, simulate_outage: bool = False) -> None:
         assert job.status == "queued"
         job_id = job.id
         redis_id = f"job:{job_id}"
-        assert job.arq_job_id == (None if simulate_outage else redis_id)
+        dispatch_deferred = simulate_outage or settings.arq_defer_dispatch
+        assert job.arq_job_id == (None if dispatch_deferred else redis_id)
 
-    if simulate_outage:
+    if dispatch_deferred:
         await recover_arq_dispatch({"redis": await jobs.get_arq()})
 
     worker = Worker(
@@ -94,6 +96,8 @@ async def main() -> None:
     try:
         await verify_job()
         await verify_job(simulate_outage=True)
+        with patch.object(settings, "arq_defer_dispatch", True):
+            await verify_job()
     finally:
         await jobs.close_arq()
         await dispose_engine()

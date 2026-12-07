@@ -106,7 +106,7 @@ async def enqueue(
     callback_url: str | None = None,
     **task_kwargs: Any,
 ) -> Job:
-    """Creates a Job row in the database ledger and enqueues it to ARQ Redis.
+    """Create a job ledger row and publish it inline when configured to do so.
 
     Args:
         session: Active database session.
@@ -145,8 +145,8 @@ async def enqueue(
     session.add(job)
     await session.flush()
 
-    # In database queue mode, the standalone worker picks up jobs from Postgres
-    if settings.job_queue == "database":
+    # The standalone worker or the Redis dispatcher reads committed jobs.
+    if settings.job_queue == "database" or settings.arq_defer_dispatch:
         return job
 
     # An outage leaves the ledger row queued for recovery after commit.

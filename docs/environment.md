@@ -29,6 +29,7 @@ default that ends up in production.
 |---|---|---|
 | `DATABASE_URL` | `postgresql+asyncpg://learnflow:learnflow@localhost:5432/learnflow` | Must be the **asyncpg** driver |
 | `REDIS_URL` | `redis://localhost:6379/0` | Queue, pub/sub and rate limiting |
+| `ARQ_DEFER_DISPATCH` | `false` | Set to `true` to have the ARQ worker publish jobs from the committed database ledger. Run at least one ARQ worker. Jobs can wait for the next 15-second dispatch cycle. |
 | `CHROMA_HOST` / `CHROMA_PORT` | `localhost` / `8001` | HTTP client |
 | `CHROMA_PERSIST_DIR` | unset | When set, Chroma runs **embedded on disk** and the host/port are ignored — useful for local dev and CI |
 
