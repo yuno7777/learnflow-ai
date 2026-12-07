@@ -39,6 +39,8 @@ from ..models import Job
 
 log = get_logger(__name__)
 
+TERMINAL_STATUSES = frozenset({"failed", "succeeded"})
+
 _pool: ArqRedis | None = None
 
 
@@ -130,14 +132,14 @@ async def enqueue(
 async def start(
     session: AsyncSession, job_id: uuid.UUID, organization_id: uuid.UUID, kind: str
 ) -> Job | None:
-    """Marks a job as running, increments attempt counter, and stamps start time."""
+    """Lock a delivery's ledger row and start it unless it already finished."""
     job = await session.scalar(
-        select(Job).where(
-            Job.id == job_id, Job.organization_id == organization_id, Job.kind == kind
-        )
+        select(Job)
+        .where(Job.id == job_id, Job.organization_id == organization_id, Job.kind == kind)
+        .with_for_update()
     )
-    if job is None:
-        return None
+    if job is None or job.status in TERMINAL_STATUSES:
+        return job
     job.status = "running"
     job.attempts += 1
     job.started_at = datetime.now(UTC)
