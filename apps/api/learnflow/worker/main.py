@@ -48,6 +48,13 @@ configure_logging(json_output=settings.environment != "development")
 log = get_logger("worker")
 
 
+async def recover_arq_dispatch(ctx: dict) -> None:
+    async with session_scope() as session:
+        count = await job_service.recover_undispatched(session, ctx["redis"])
+    if count:
+        log.info("job_dispatch_recovered", count=count)
+
+
 async def sync_n8n_executions(ctx: dict) -> int:
     """Cron job: Reconciles workflow executions stuck in 'running' state with n8n."""
     from ..automation import n8n_client
@@ -163,6 +170,7 @@ class WorkerSettings:
 
     # Registered recurring cron schedules
     cron_jobs = [
+        cron(recover_arq_dispatch, second={0, 15, 30, 45}, timeout=10),
         cron(
             sync_n8n_executions, minute={0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55}
         ),  # Every 5 min

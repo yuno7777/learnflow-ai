@@ -2,17 +2,18 @@
 
 import asyncio
 from hashlib import sha256
+from unittest.mock import patch
 from uuid import uuid4
 
 from arq import Worker
 from learnflow.db import dispose_engine, session_scope
 from learnflow.models import Document, DocumentChunk, Job, KnowledgeBase, Organization
 from learnflow.services import jobs
-from learnflow.worker.main import WorkerSettings
+from learnflow.worker.main import WorkerSettings, recover_arq_dispatch
 from learnflow.worker.tasks import transform_content
 
 
-async def verify_job() -> None:
+async def verify_job(*, simulate_outage: bool = False) -> None:
     tenant = uuid4()
     content = "Employees must obtain manager approval before booking travel."
     async with session_scope() as session:
@@ -49,17 +50,23 @@ async def verify_job() -> None:
                 token_count=len(content.split()),
             )
         )
-        job = await jobs.enqueue(
-            session,
-            tenant,
-            "transform_content",
-            idempotency_key=f"ci-transform:{tenant}",
-            document_ids=[str(document.id)],
-            output_type="summary",
-        )
+        task = {
+            "idempotency_key": f"ci-transform:{tenant}",
+            "document_ids": [str(document.id)],
+            "output_type": "summary",
+        }
+        if simulate_outage:
+            with patch.object(jobs, "get_arq", side_effect=ConnectionError("producer offline")):
+                job = await jobs.enqueue(session, tenant, "transform_content", **task)
+        else:
+            job = await jobs.enqueue(session, tenant, "transform_content", **task)
         assert job.status == "queued"
-        assert job.arq_job_id == f"job:{job.id}"
         job_id = job.id
+        redis_id = f"job:{job_id}"
+        assert job.arq_job_id == (None if simulate_outage else redis_id)
+
+    if simulate_outage:
+        await recover_arq_dispatch({"redis": await jobs.get_arq()})
 
     worker = Worker(
         functions=[transform_content],
@@ -76,6 +83,7 @@ async def verify_job() -> None:
         completed = await session.get(Job, job_id)
         assert completed is not None
         assert completed.organization_id == tenant
+        assert completed.arq_job_id == redis_id
         assert completed.status == "succeeded"
         assert completed.attempts == 1
         assert completed.result["output_type"] == "summary"
@@ -85,6 +93,7 @@ async def verify_job() -> None:
 async def main() -> None:
     try:
         await verify_job()
+        await verify_job(simulate_outage=True)
     finally:
         await jobs.close_arq()
         await dispose_engine()
