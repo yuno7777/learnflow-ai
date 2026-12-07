@@ -30,6 +30,8 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
+from arq import Retry
+
 from ..ai.gateway import AIGateway
 from ..db import session_scope
 from ..logging import get_logger
@@ -50,7 +52,7 @@ from ..services import jobs as job_service
 log = get_logger("worker")
 
 
-async def _run(job_id: str, organization_id: str, kind: str, body):
+async def _run(job_id: str, organization_id: str, kind: str, body, *, ctx: dict):
     """Shared job execution wrapper handling session scope, error logging, and ARQ retries."""
     failure: Exception | None = None
     result: Any = None
@@ -58,6 +60,11 @@ async def _run(job_id: str, organization_id: str, kind: str, body):
         job = await job_service.start(session, uuid.UUID(job_id), uuid.UUID(organization_id), kind)
         if job is None:
             log.warning("job_missing", job_id=job_id, kind=kind)
+            # Redis can deliver before the transaction inserting the job commits.
+            # ARQ retries are bounded by WorkerSettings.max_tries; tenant and kind
+            # validation is repeated on every attempt.
+            if "job_try" in ctx:
+                raise Retry(defer=min(2 ** (ctx["job_try"] - 1), 10))
             return {"error": "job_missing"}
         gateway = AIGateway(session, uuid.UUID(organization_id))
         try:
@@ -100,7 +107,7 @@ async def ingest_document(
             "words": document.word_count,
         }
 
-    return await _run(job_id, organization_id, "ingest_document", body)
+    return await _run(job_id, organization_id, "ingest_document", body, ctx=ctx)
 
 
 async def generate_course(
@@ -135,7 +142,7 @@ async def generate_course(
             raise
         return {"course_id": str(course.id), "modules": len(course.modules)}
 
-    return await _run(job_id, organization_id, "generate_course", body)
+    return await _run(job_id, organization_id, "generate_course", body, ctx=ctx)
 
 
 async def regenerate_module(
@@ -164,7 +171,7 @@ async def regenerate_module(
         await regen(session, gateway, course, module, instructions)
         return {"module_id": str(module.id), "lessons": len(module.lessons)}
 
-    return await _run(job_id, organization_id, "regenerate_module", body)
+    return await _run(job_id, organization_id, "regenerate_module", body, ctx=ctx)
 
 
 async def generate_assessment(
@@ -201,7 +208,7 @@ async def generate_assessment(
             "rejected": assessment.validation_report.get("rejected", 0),
         }
 
-    return await _run(job_id, organization_id, "generate_assessment", body)
+    return await _run(job_id, organization_id, "generate_assessment", body, ctx=ctx)
 
 
 async def evaluate_submission(
@@ -232,7 +239,7 @@ async def evaluate_submission(
             "needs_review": evaluation.requires_human_review,
         }
 
-    return await _run(job_id, organization_id, "evaluate_submission", body)
+    return await _run(job_id, organization_id, "evaluate_submission", body, ctx=ctx)
 
 
 async def run_workflow(
@@ -253,7 +260,7 @@ async def run_workflow(
             raise RuntimeError(execution.error or "Workflow failed")
         return {"execution_id": str(execution.id), "status": execution.status.value}
 
-    return await _run(job_id, organization_id, "run_workflow", body)
+    return await _run(job_id, organization_id, "run_workflow", body, ctx=ctx)
 
 
 async def transform_content(
@@ -296,4 +303,4 @@ async def transform_content(
             "estimated_cost_usd": result.estimated_cost_usd,
         }
 
-    return await _run(job_id, organization_id, "transform_content", body)
+    return await _run(job_id, organization_id, "transform_content", body, ctx=ctx)
