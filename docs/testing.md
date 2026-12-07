@@ -101,6 +101,11 @@ Six jobs (`.github/workflows/ci.yml`):
 Deployment is a separate gated job that runs only on `main` and only when deploy secrets
 exist; otherwise it logs a notice and exits cleanly.
 
+The portable bootstrap workflow checks configuration on Linux, macOS, and Windows. It also
+installs the constrained Python package on macOS and Windows and runs the authentication,
+ingestion, and learner portal tests with SQLite and mock services. Linux runs the full API
+suite and the service-backed integration checks above.
+
 ## Adding a test
 
 Backend fixtures live in `tests/conftest.py`: `client` (authenticated HTTP client),
