@@ -6,7 +6,7 @@ WHAT THIS FILE IS RESPONSIBLE FOR:
 This file contains the actual worker task logic executed by ARQ worker threads:
 1. `_run()`: Shared lifecycle wrapper managing transactions, initializing `AIGateway`,
    recording job start/progress, committing results, and catching errors so diagnostic
-   details are persisted before re-raising for ARQ retry policies.
+   details are persisted before the executor observes the failure.
 2. `ingest_document`: Runs the 10-stage RAG ingestion pipeline (`rag/pipeline.py`).
 3. `generate_course`: Generates multi-module course curricula (`services/generation.py`).
 4. `regenerate_module`: Re-synthesizes a single module from feedback.
@@ -21,8 +21,10 @@ TRANSACTIONAL ERROR CAPTURING:
 ===============================================================================
 If a task crashes, `_run()` catches the exception, marks the `Job` row failed in PostgreSQL,
 commits the diagnostic message, and *then* re-raises the exception.
-This guarantees that ARQ sees the failure and triggers backoff retries, while the web
-UI dashboard immediately displays the exact error message to the user.
+ARQ does not retry ordinary task exceptions. Those deliveries are therefore recorded as
+terminal failures instead of being left permanently in a misleading ``retrying`` state.
+The database worker retains its bounded ledger-driven retries, and an explicit ARQ
+``Retry`` remains retryable. The web UI always receives the exact diagnostic message.
 """
 
 from __future__ import annotations
@@ -73,15 +75,22 @@ async def _run(job_id: str, organization_id: str, kind: str, body, *, ctx: dict)
         try:
             result = await body(session, gateway, job)
         except Exception as exc:
-            # Persist failure details inside the transaction before re-raising
-            await job_service.fail(session, job, f"{type(exc).__name__}: {exc}")
+            # The database worker polls retrying rows. ARQ only redelivers an explicit
+            # Retry; an ordinary exception is terminal from ARQ's perspective.
+            retryable = "job_try" not in ctx or isinstance(exc, Retry)
+            await job_service.fail(
+                session,
+                job,
+                f"{type(exc).__name__}: {exc}",
+                retryable=retryable,
+            )
             failure = exc
         else:
             await job_service.finish(session, job, result=result)
 
     if failure is not None:
         log.error("job_failed", kind=kind, job_id=job_id, error=str(failure))
-        raise failure  # Re-raise so ARQ registers the failure and schedules retry
+        raise failure  # Let the active executor record or intentionally retry the delivery
     return result
 
 
