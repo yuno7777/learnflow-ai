@@ -197,9 +197,7 @@ async def finish(session: AsyncSession, job: Job, *, result: dict[str, Any] | No
     await session.flush()
 
 
-async def fail(
-    session: AsyncSession, job: Job, error: str, *, retryable: bool = True
-) -> None:
+async def fail(session: AsyncSession, job: Job, error: str, *, retryable: bool = True) -> None:
     """Persist a failure, retrying only when the active executor will redeliver it."""
     job.status = "retrying" if retryable and job.attempts < job.max_attempts else "failed"
     job.error = error[:2000]
