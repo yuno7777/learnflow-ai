@@ -12,7 +12,8 @@ This file manages asynchronous background task scheduling:
 4. Dual Queue Engine Support:
    - `redis`: Production mode with ARQ worker processes consuming Redis streams.
    - `database`: Lightweight single-process mode where `standalone.py` polls PostgreSQL directly.
-5. Lifecycle Helpers: `start()`, `progress()`, `finish()`, `fail()`.
+5. Recover failed publishes from committed, undispatched job rows.
+6. Lifecycle Helpers: `start()`, `progress()`, `finish()`, `fail()`.
 
 ===============================================================================
 WHY DATABASE LEDGER + REDIS QUEUE (Dual-Layer Resilience)?
@@ -58,6 +59,39 @@ async def close_arq() -> None:
     if _pool is not None:
         await _pool.close()
     _pool = None
+
+
+async def _publish(arq: ArqRedis, job: Job) -> None:
+    redis_id = f"job:{job.id}"
+    await arq.enqueue_job(
+        job.kind, str(job.id), str(job.organization_id), _job_id=redis_id, **job.payload
+    )
+    # ARQ returns None if this ID is already queued or has a retained result.
+    job.arq_job_id = redis_id
+
+
+async def recover_undispatched(session: AsyncSession, arq: ArqRedis) -> int:
+    """Publish a bounded batch of committed jobs whose initial publish did not finish."""
+    if settings.job_queue == "database":
+        return 0
+    jobs = await session.scalars(
+        select(Job)
+        .where(Job.status == "queued", Job.arq_job_id.is_(None), Job.is_deleted.is_(False))
+        .order_by(Job.created_at, Job.id)
+        .limit(25)
+        .with_for_update(skip_locked=True)
+    )
+    dispatched = 0
+    for job in jobs:
+        try:
+            await _publish(arq, job)
+        except Exception as exc:
+            log.warning(
+                "job_dispatch_recovery_failed", job_id=str(job.id), error=type(exc).__name__
+            )
+            break
+        dispatched += 1
+    return dispatched
 
 
 async def enqueue(
@@ -115,17 +149,13 @@ async def enqueue(
     if settings.job_queue == "database":
         return job
 
-    # 3. Enqueue to Redis stream via ARQ
+    # An outage leaves the ledger row queued for recovery after commit.
     try:
-        arq = await get_arq()
-        enqueued = await arq.enqueue_job(
-            kind, str(job.id), str(organization_id), _job_id=f"job:{job.id}", **task_kwargs
-        )
-        job.arq_job_id = enqueued.job_id if enqueued else None
+        await _publish(await get_arq(), job)
     except Exception as exc:
-        job.status = "failed"
-        job.error = f"Could not enqueue: {type(exc).__name__}"
-        log.error("job_enqueue_failed", kind=kind, error=str(exc))
+        log.warning(
+            "job_dispatch_deferred", job_id=str(job.id), kind=kind, error=type(exc).__name__
+        )
     return job
 
 
