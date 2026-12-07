@@ -1,0 +1,94 @@
+"""Exercise a production job handler with CI-only Postgres and Redis services."""
+
+import asyncio
+from hashlib import sha256
+from uuid import uuid4
+
+from arq import Worker
+from learnflow.db import dispose_engine, session_scope
+from learnflow.models import Document, DocumentChunk, Job, KnowledgeBase, Organization
+from learnflow.services import jobs
+from learnflow.worker.main import WorkerSettings
+from learnflow.worker.tasks import transform_content
+
+
+async def verify_job() -> None:
+    tenant = uuid4()
+    content = "Employees must obtain manager approval before booking travel."
+    async with session_scope() as session:
+        session.add(Organization(id=tenant, name="CI job smoke", slug=f"ci-{tenant}"))
+        await session.flush()
+        kb = KnowledgeBase(
+            organization_id=tenant,
+            name="Travel policy",
+            embedding_model="mock-embed",
+            chunk_size_tokens=128,
+            chunk_overlap_tokens=0,
+        )
+        session.add(kb)
+        await session.flush()
+        document = Document(
+            organization_id=tenant,
+            knowledge_base_id=kb.id,
+            filename="travel.txt",
+            content_type="text/plain",
+            size_bytes=len(content),
+            checksum=sha256(content.encode()).hexdigest(),
+            storage_path="",
+        )
+        session.add(document)
+        await session.flush()
+        session.add(
+            DocumentChunk(
+                organization_id=tenant,
+                knowledge_base_id=kb.id,
+                document_id=document.id,
+                vector_id=f"{document.id}:0",
+                position=0,
+                content=content,
+                token_count=len(content.split()),
+            )
+        )
+        job = await jobs.enqueue(
+            session,
+            tenant,
+            "transform_content",
+            idempotency_key=f"ci-transform:{tenant}",
+            document_ids=[str(document.id)],
+            output_type="summary",
+        )
+        assert job.status == "queued"
+        assert job.arq_job_id == f"job:{job.id}"
+        job_id = job.id
+
+    worker = Worker(
+        functions=[transform_content],
+        redis_settings=WorkerSettings.redis_settings,
+        burst=True,
+        handle_signals=False,
+    )
+    try:
+        assert await asyncio.wait_for(worker.run_check(), timeout=30) == 1
+    finally:
+        await worker.close()
+
+    async with session_scope() as session:
+        completed = await session.get(Job, job_id)
+        assert completed is not None
+        assert completed.organization_id == tenant
+        assert completed.status == "succeeded"
+        assert completed.attempts == 1
+        assert completed.result["output_type"] == "summary"
+        assert completed.result["body"]
+
+
+async def main() -> None:
+    try:
+        await verify_job()
+    finally:
+        await jobs.close_arq()
+        await dispose_engine()
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
