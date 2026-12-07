@@ -31,6 +31,11 @@ appropriate for the collection size.
    every API and worker process, then restart them consistently. Exercise upload, retrieval,
    reindex, and deletion in a controlled environment before resuming traffic.
 
+With Docker Compose, set both variables in the stack's `.env` and recreate the API and
+worker with `docker compose up -d --force-recreate api worker`. The bundled PostgreSQL image
+does not include pgvector. Point `PGVECTOR_DSN` to the provisioned database reachable from
+both containers.
+
 ## Rollback
 
 Before allowing pgvector writes, return all processes to `VECTOR_STORE_BACKEND=chroma` and
