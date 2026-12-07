@@ -254,21 +254,39 @@ async def verify():
     )
     try:
         env = dict(os.environ, PGVECTOR_DSN=os.environ["VECTOR_TEST_DSN"])
-        process = await asyncio.create_subprocess_exec(
-            sys.executable, "-m", "learnflow.rag.migrate_vectors",
-            "--tenant", str(command_tenant),
-            "--chroma-host", os.environ["CHROMA_HOST"],
-            "--chroma-port", os.environ["CHROMA_PORT"],
-            env=env, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-        )
-        stdout, stderr = await process.communicate()
-        assert process.returncode == 0, stderr.decode()
+
+        async def run_command(*args):
+            process = await asyncio.create_subprocess_exec(
+                sys.executable, "-m", "learnflow.rag.migrate_vectors",
+                "--tenant", str(command_tenant),
+                "--chroma-host", os.environ["CHROMA_HOST"],
+                "--chroma-port", os.environ["CHROMA_PORT"],
+                *args, env=env, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+            )
+            stdout, stderr = await process.communicate()
+            return process.returncode, stdout, stderr
+
+        status, stdout, stderr = await run_command()
+        assert status == 0, stderr.decode()
         assert b"Migrated 1 chunks" in stdout
+        status, stdout, stderr = await run_command("--verify-only")
+        assert status == 0, stderr.decode()
+        assert b"Verified 1 chunks" in stdout
         check = await asyncpg.connect(os.environ["VECTOR_TEST_DSN"])
         try:
             assert await check.fetchval(
                 "SELECT count(*) FROM learnflow_vector.chunks WHERE tenant = $1", command_tenant
             ) == 1
+            await check.execute(
+                "UPDATE learnflow_vector.chunks SET body = 'Changed' WHERE tenant = $1",
+                command_tenant,
+            )
+            status, _, stderr = await run_command("--verify-only")
+            assert status == 1, stderr.decode()
+            assert b"do not match the source" in stderr
+            assert await check.fetchval(
+                "SELECT body FROM learnflow_vector.chunks WHERE tenant = $1", command_tenant
+            ) == "Changed"
         finally:
             await check.execute(
                 "DELETE FROM learnflow_vector.chunks WHERE tenant = $1", command_tenant
