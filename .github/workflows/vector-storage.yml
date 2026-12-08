@@ -9,6 +9,8 @@ jobs:
     env:
       CHROMA_HOST: 127.0.0.1
       CHROMA_PORT: "8001"
+      DATABASE_URL: postgresql+asyncpg://postgres:vector_ci@localhost:5432/postgres
+      PGVECTOR_DSN: postgresql://postgres:vector_ci@localhost:5432/postgres
     services:
       postgres:
         image: pgvector/pgvector:0.8.1-pg16
@@ -55,6 +57,10 @@ jobs:
         env:
           VECTOR_TEST_DSN: postgresql://postgres:vector_ci@localhost:5432/postgres
         run: python tests/vector_migration_smoke.py
+      - name: Rehearse application retrieval cutover and rollback
+        run: |
+          (cd apps/api && python -m alembic upgrade head)
+          python tests/vector_cutover_smoke.py
       - name: Restore the vector backup into a fresh database
         env:
           PG_CONTAINER: ${{ job.services.postgres.id }}
@@ -69,5 +75,10 @@ jobs:
           done
           test -s "$RUNNER_TEMP/postgres.rows"
           cmp "$RUNNER_TEMP/postgres.rows" "$RUNNER_TEMP/vector_restore.rows"
+      - name: Query citations from the restored application and vector data
+        env:
+          DATABASE_URL: postgresql+asyncpg://postgres:vector_ci@localhost:5432/vector_restore
+          PGVECTOR_DSN: postgresql://postgres:vector_ci@localhost:5432/vector_restore
+        run: python tests/vector_cutover_smoke.py --verify-restored
       - if: failure()
         run: docker compose logs chromadb
