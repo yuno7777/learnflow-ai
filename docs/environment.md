@@ -77,7 +77,13 @@ embeddings. Start here; nothing needs configuring and no calls leave the machine
 | `RETRIEVAL_TOP_K` | `6` | Passages sent to the model |
 | `RETRIEVAL_MIN_SCORE` | `0.25` | Below this, the assistant refuses. Tuned for the mock embedder; raise it for a real one |
 | `MAX_UPLOAD_BYTES` | `26214400` (25 MB) | Also enforce it at the reverse proxy |
+| `UPLOAD_BACKEND` | `filesystem` | Set to `s3` after migrating every existing upload and switching API and workers together |
 | `UPLOAD_DIR` | `/data/uploads` | Must be shared between API and worker |
+| `S3_BUCKET` | unset | Required for the S3 backend. Existing rows keep their explicit `s3://bucket/key` location |
+| `S3_PREFIX` | `learnflow` | Object-key prefix used before the tenant and document IDs |
+| `S3_ENDPOINT_URL` | unset | Optional S3-compatible endpoint, such as MinIO. Leave unset for AWS S3 |
+| `S3_REGION` | `us-east-1` | Signing region |
+| `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` | unset | Optional static credentials. Prefer the runtime credential provider in production |
 
 ## Automation
 

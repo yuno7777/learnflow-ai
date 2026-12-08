@@ -130,7 +130,14 @@ class Settings(BaseSettings):
 
     # --- Ingestion & RAG Subsystem ---
     # Consumed by: `learnflow/rag/pipeline.py`, `rag/chunking.py`, `rag/retrieval.py`.
+    upload_backend: Literal["filesystem", "s3"] = "filesystem"
     upload_dir: str = "/data/uploads"  # Directory where raw uploaded PDFs/DOCX are stored
+    s3_bucket: str | None = None
+    s3_prefix: str = "learnflow"
+    s3_endpoint_url: str | None = None
+    s3_region: str = "us-east-1"
+    s3_access_key_id: str | None = None
+    s3_secret_access_key: str | None = None
     max_upload_bytes: int = 25 * 1024 * 1024  # 25 MB max upload file size
     chunk_size_tokens: int = 700  # Target token budget per chunk
     chunk_overlap_tokens: int = 100  # Overlap tokens carried forward to preserve context
