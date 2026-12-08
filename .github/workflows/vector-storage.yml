@@ -80,5 +80,13 @@ jobs:
           DATABASE_URL: postgresql+asyncpg://postgres:vector_ci@localhost:5432/vector_restore
           PGVECTOR_DSN: postgresql://postgres:vector_ci@localhost:5432/vector_restore
         run: python tests/vector_cutover_smoke.py --verify-restored
+      - name: Exercise application ingestion, reindex, and deletion on pgvector
+        env:
+          VECTOR_STORE_BACKEND: pgvector
+          JOB_QUEUE: database
+          REDIS_URL: ""
+          LLM_PROVIDER: mock
+          EMBEDDING_PROVIDER: mock
+        run: python tests/pgvector_write_smoke.py
       - if: failure()
         run: docker compose logs chromadb
