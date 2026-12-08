@@ -46,3 +46,20 @@ returning to Chroma. The current migration command does not copy changes back to
 If a transfer fails, inspect the destination tenant before retrying. The command refuses
 non-empty destinations; restore or reconcile the destination using the verified backup and
 the deployment's change-management procedure before another attempt.
+
+## Reconcile a failed reindex
+
+Application SQL and the vector store commit separately. If a worker fails around either
+commit, pause writes for the affected document and confirm that current API and worker
+processes use the same vector backend. The authenticated `/api/v1/integrations` response
+reports the configured engine and its tenant-scoped vector count.
+
+Review the failed job and document ingestion history. Compare every document chunk from
+`/api/v1/documents/{id}/chunks` with pgvector records filtered by the same tenant and the
+document's `metadata.document_id`. Construct the vector ID as `document_id:position`.
+Compare each chunk's content, page and section. The vector metadata stores missing pages
+as `0` and missing sections as an empty string.
+Keep a backup of both stores before repair. If the original upload is intact, request a
+full reindex for that document and verify the new job, chunk agreement, and cited answers
+before resuming writes. If the upload is missing or the reindex fails, keep the affected
+document paused and rehearse restoring a matched backup of both stores in isolation.
