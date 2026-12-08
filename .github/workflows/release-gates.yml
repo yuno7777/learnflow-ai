@@ -38,7 +38,6 @@ jobs:
           version="${GITHUB_REF_NAME//\//-}"
           git archive --format=tar.gz --prefix="learnflow-${version}/" \
             --output="release/learnflow-${version}.tar.gz" HEAD
-          sha256sum release/*.tar.gz apps/api/dist/* > release/SHA256SUMS
 
       - name: Generate the repository SPDX SBOM
         uses: anchore/sbom-action@v0
@@ -46,6 +45,14 @@ jobs:
           path: .
           format: spdx-json
           output-file: release/learnflow.spdx.json
+
+      - name: Verify release artifacts and generate checksums
+        run: |
+          jq -e '(.spdxVersion | startswith("SPDX-")) and .SPDXID == "SPDXRef-DOCUMENT" and
+            (.packages | type == "array" and length > 0)' release/learnflow.spdx.json
+          sha256sum release/*.tar.gz release/learnflow.spdx.json apps/api/dist/*.whl \
+            apps/api/dist/*.tar.gz > release/SHA256SUMS
+          sha256sum --check --strict release/SHA256SUMS
 
       - name: Upload reviewable release artifacts
         uses: actions/upload-artifact@v4

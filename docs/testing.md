@@ -108,8 +108,10 @@ on macOS Intel and Apple Silicon, Linux ARM64, and Windows. Linux AMD64 runs the
 and the service-backed integration checks above.
 
 The release-gates workflow builds the Python wheel and source distribution, creates a
-versioned repository archive with SHA-256 checksums, and publishes a reviewable SPDX JSON
-SBOM as a short-lived CI artifact. The normal Docker job builds and smoke-tests AMD64;
+versioned repository archive, and validates the generated SPDX JSON SBOM. It uploads the
+bundle as a short-lived CI artifact. From the extracted artifact root, run
+`sha256sum --check --strict release/SHA256SUMS` to verify every bundle file.
+The normal Docker job builds and smoke-tests AMD64;
 the release gate builds API, worker, and web images on a native Linux ARM64 runner. It starts
 the ARM64 API image and checks health and OpenAPI responses.
 Tagging `v*` reruns the same gates without publishing an image or deploying a service.
