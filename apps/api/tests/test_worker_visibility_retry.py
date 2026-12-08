@@ -101,3 +101,54 @@ async def test_redelivery_does_not_restart_a_terminal_job(
     await session.refresh(job)
     assert job.status == status
     assert job.attempts == 1
+
+
+async def test_arq_exception_is_recorded_as_terminal_failure(client, org_a, session):
+    tenant = uuid.UUID(org_a["organization_id"])
+    job = Job(
+        organization_id=tenant,
+        kind="example",
+        status="queued",
+        idempotency_key="arq-terminal-failure",
+        payload={},
+        max_attempts=3,
+    )
+    session.add(job)
+    await session.commit()
+
+    async def body(*_args):
+        raise RuntimeError("permanent failure")
+
+    with pytest.raises(RuntimeError, match="permanent failure"):
+        await tasks._run(str(job.id), str(tenant), "example", body, ctx={"job_try": 1})
+
+    await session.refresh(job)
+    assert job.status == "failed"
+    assert job.attempts == 1
+    assert job.error == "RuntimeError: permanent failure"
+    assert job.finished_at is not None
+
+
+async def test_database_worker_exception_remains_retryable(client, org_a, session):
+    tenant = uuid.UUID(org_a["organization_id"])
+    job = Job(
+        organization_id=tenant,
+        kind="example",
+        status="queued",
+        idempotency_key="database-retryable-failure",
+        payload={},
+        max_attempts=3,
+    )
+    session.add(job)
+    await session.commit()
+
+    async def body(*_args):
+        raise RuntimeError("transient failure")
+
+    with pytest.raises(RuntimeError, match="transient failure"):
+        await tasks._run(str(job.id), str(tenant), "example", body, ctx={})
+
+    await session.refresh(job)
+    assert job.status == "retrying"
+    assert job.attempts == 1
+    assert job.error == "RuntimeError: transient failure"
