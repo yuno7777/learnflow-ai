@@ -101,10 +101,11 @@ Six jobs (`.github/workflows/ci.yml`):
 Deployment is a separate gated job that runs only on `main` and only when deploy secrets
 exist; otherwise it logs a notice and exits cleanly.
 
-The portable bootstrap workflow checks configuration on Linux, macOS, and Windows. It also
-installs the constrained Python package on macOS and Windows and runs the authentication,
-ingestion, and learner portal tests with SQLite and mock services. Linux runs the full API
-suite and the service-backed integration checks above.
+The portable bootstrap workflow checks configuration on Linux, macOS, and Windows. Its native
+API jobs install the constrained Python package, migrate and reopen a fresh SQLite database,
+and run authentication, ingestion, and learner portal tests with mock services. These jobs run
+on macOS Intel and Apple Silicon, Linux ARM64, and Windows. Linux AMD64 runs the full API suite
+and the service-backed integration checks above.
 
 The release-gates workflow builds the Python wheel and source distribution, creates a
 versioned repository archive with SHA-256 checksums, and publishes a reviewable SPDX JSON
