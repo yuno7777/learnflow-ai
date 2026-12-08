@@ -102,10 +102,11 @@ Deployment is a separate gated job that runs only on `main` and only when deploy
 exist; otherwise it logs a notice and exits cleanly.
 
 The portable bootstrap workflow checks configuration on Linux, macOS, and Windows. Its native
-API jobs install the constrained Python package, migrate and reopen a fresh SQLite database,
-and run authentication, ingestion, and learner portal tests with mock services. These jobs run
-on macOS Intel and Apple Silicon, Linux ARM64, and Windows. Linux AMD64 runs the full API suite
-and the service-backed integration checks above.
+API jobs install the constrained package, migrate and seed a fresh SQLite database, and start
+the API on loopback. The restart smoke verifies learner login, course access, lesson progress,
+refresh-token rotation, and cited retrieval after restarting against the same data. The jobs
+also run authentication, ingestion, and learner portal tests with mock providers. The matrix
+covers Windows, macOS Intel and Apple Silicon, and Linux AMD64 and ARM64.
 
 The release-gates workflow builds the Python wheel and source distribution, creates a
 versioned repository archive, and validates the generated SPDX JSON SBOM. It uploads the
