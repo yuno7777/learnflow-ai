@@ -55,6 +55,7 @@ from ..models import (
     PipelineStage,
 )
 from ..redis_client import get_redis, redis_enabled
+from ..services.uploads import read_upload
 from . import extract as extract_mod
 from .chunking import chunk_segments
 from .vectorstore import VectorRecord, get_vector_store
@@ -215,10 +216,10 @@ async def _finish_run(
 
 async def _stage_upload(session, document, kb, gateway, state) -> dict[str, Any]:
     """Stage 1: Reads stored file bytes from filesystem storage path."""
-    path = Path(document.storage_path)
-    if not path.exists():
-        raise StageFailure(PipelineStage.upload, f"Stored file missing at {path}")
-    state["raw"] = path.read_bytes()
+    try:
+        state["raw"] = await read_upload(document.storage_path)
+    except FileNotFoundError as exc:
+        raise StageFailure(PipelineStage.upload, "Stored original file is missing") from exc
     return {"size_bytes": len(state["raw"])}
 
 

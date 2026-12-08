@@ -269,14 +269,11 @@ async def seed(reset: bool = False) -> None:
             session.add(kb)
             await session.flush()
 
-        from pathlib import Path
-
         from .rag.extract import checksum
         from .rag.pipeline import run_pipeline
+        from .services.uploads import store_upload
 
         gateway = AIGateway(session, org_id)
-        upload_dir = Path(settings.upload_dir) / str(org_id)
-        upload_dir.mkdir(parents=True, exist_ok=True)
 
         for filename, content in SAMPLE_DOCS.items():
             data = content.encode()
@@ -301,9 +298,7 @@ async def seed(reset: bool = False) -> None:
                 )
                 session.add(document)
                 await session.flush()
-            path = upload_dir / f"{document.id}.md"
-            path.write_bytes(data)
-            document.storage_path = str(path)
+            document.storage_path = await store_upload(org_id, document.id, ".md", data)
             await session.flush()
             try:
                 await run_pipeline(session, document, gateway)
