@@ -59,6 +59,10 @@ class VectorStore(Protocol):
 
     async def upsert(self, organization_id: uuid.UUID, records: list[VectorRecord]) -> None: ...
 
+    async def replace_document(
+        self, organization_id: uuid.UUID, document_id: uuid.UUID, records: list[VectorRecord]
+    ) -> None: ...
+
     async def query(
         self,
         organization_id: uuid.UUID,
@@ -135,6 +139,12 @@ class ChromaVectorStore:
 
         await asyncio.to_thread(_run)
 
+    async def replace_document(
+        self, organization_id: uuid.UUID, document_id: uuid.UUID, records: list[VectorRecord]
+    ) -> None:
+        await self.delete(organization_id, where={"document_id": str(document_id)})
+        await self.upsert(organization_id, records)
+
     async def query(
         self,
         organization_id: uuid.UUID,
@@ -206,6 +216,12 @@ class InMemoryVectorStore:
         bucket = self._bucket(organization_id)
         for record in records:
             bucket[record.id] = record
+
+    async def replace_document(
+        self, organization_id: uuid.UUID, document_id: uuid.UUID, records: list[VectorRecord]
+    ) -> None:
+        await self.delete(organization_id, where={"document_id": str(document_id)})
+        await self.upsert(organization_id, records)
 
     async def query(
         self,

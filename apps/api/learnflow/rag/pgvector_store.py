@@ -37,6 +37,26 @@ class PgVectorStore:
         async with pool.acquire() as connection:
             await upsert_chunks(connection, organization_id, records)
 
+    async def replace_document(
+        self, organization_id: UUID, document_id: UUID, records: list[VectorRecord]
+    ) -> None:
+        """Replace a document's vectors in one transaction, serializing replacements."""
+        document = str(document_id)
+        if any(
+            record.metadata.get("document_id") != document
+            or not record.id.startswith(f"{document}:")
+            for record in records
+        ):
+            raise ValueError("Replacement contains a vector outside the document")
+        pool = await self._get_pool()
+        async with pool.acquire() as connection, connection.transaction():
+            await connection.execute(
+                "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+                f"learnflow-vector:{organization_id}:{document}",
+            )
+            await delete_chunks_where(connection, organization_id, {"document_id": document})
+            await upsert_chunks(connection, organization_id, records)
+
     async def query(
         self,
         organization_id: UUID,

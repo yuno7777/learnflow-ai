@@ -6,10 +6,11 @@ from tempfile import TemporaryDirectory
 from uuid import UUID, uuid4
 
 from httpx import ASGITransport, AsyncClient
+
 from learnflow.config import settings
 from learnflow.db import dispose_engine
 from learnflow.main import app
-from learnflow.rag.vectorstore import close_vector_store, get_vector_store
+from learnflow.rag.vectorstore import VectorRecord, close_vector_store, get_vector_store
 from learnflow.worker.tasks import ingest_document
 
 HANDBOOK = (
@@ -98,9 +99,34 @@ async def main() -> None:
                 transport=ASGITransport(app=app), base_url="http://ci"
             ) as client:
                 await exercise(client)
+            await verify_vector_replacement()
         finally:
             await close_vector_store()
             await dispose_engine()
+
+
+async def verify_vector_replacement() -> None:
+    tenant, document = uuid4(), uuid4()
+    where = {"document_id": str(document)}
+    original = VectorRecord(f"{document}:0", [1.0, 0.0], "Original", where)
+    invalid = VectorRecord(f"{document}:2", [float("nan"), 0.0], "Invalid", where)
+    replacement = VectorRecord(f"{document}:1", [1.0, 0.0], "Replacement", where)
+    store = get_vector_store()
+    try:
+        await store.replace_document(tenant, document, [original])
+        try:
+            await store.replace_document(tenant, document, [replacement, invalid])
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("Expected invalid embeddings to fail replacement")
+        matches = await store.query(tenant, [1.0, 0.0], top_k=2, where=where)
+        assert [(match.id, match.text) for match in matches] == [(original.id, original.text)]
+        await store.replace_document(tenant, document, [replacement])
+        matches = await store.query(tenant, [1.0, 0.0], top_k=2, where=where)
+        assert [(match.id, match.text) for match in matches] == [(replacement.id, replacement.text)]
+    finally:
+        await store.delete(tenant, where=where)
 
 
 if __name__ == "__main__":
