@@ -23,6 +23,8 @@ dependencies = [
     "structlog>=24.4",
     # Keep the HTTP client aligned with the Chroma server image in docker-compose.yml.
     "chromadb==0.5.20",
+    # ONNX Runtime 1.23.2 provides the Intel macOS wheels required by legacy Chroma.
+    "onnxruntime==1.23.2; sys_platform == 'darwin' and platform_machine == 'x86_64'",
     "pypdf>=5.1",
     "python-docx>=1.1",
     "tiktoken>=0.8",
