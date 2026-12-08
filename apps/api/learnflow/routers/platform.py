@@ -289,7 +289,11 @@ async def integrations(repo: RepoDep) -> dict[str, dict]:
             "provider": settings.embedding_provider,
             "model": settings.embedding_model,
         },
-        "vector_store": {"engine": "chromadb", "healthy": vector_ok, "vectors": vector_count},
+        "vector_store": {
+            "engine": "pgvector" if settings.vector_store_backend == "pgvector" else "chromadb",
+            "healthy": vector_ok,
+            "vectors": vector_count,
+        },
         "redis": {"healthy": redis_ok},
         "n8n": {"base_url": settings.n8n_base_url, "healthy": await n8n_client.health()},
         "email": {"adapter": "smtp" if settings.smtp_host else "mock"},
