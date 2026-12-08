@@ -157,8 +157,12 @@ async def run_pipeline(
         )
 
         try:
-            details = await handlers[stage](session, document, kb, gateway, state)
+            # The running audit row is already flushed outside this savepoint. A failed
+            # stage can roll back its writes, including failed SQL, and still record its outcome.
+            async with session.begin_nested():
+                details = await handlers[stage](session, document, kb, gateway, state)
         except StageFailure as exc:
+            await session.refresh(document)
             await _finish_run(session, run, started, "failed", str(exc))
             document.status = DocumentStatus.failed
             document.error = f"{stage.value}: {exc}"
@@ -168,6 +172,7 @@ async def run_pipeline(
             log.error("pipeline_stage_failed", stage=stage.value, document_id=str(document.id))
             return document
         except Exception as exc:
+            await session.refresh(document)
             await _finish_run(session, run, started, "failed", repr(exc)[:500])
             document.status = DocumentStatus.failed
             document.error = f"{stage.value}: unexpected error"
@@ -276,13 +281,6 @@ async def _stage_chunking(session, document, kb, gateway, state) -> dict[str, An
     if not chunks:
         raise StageFailure(PipelineStage.chunking, "Chunker produced no chunks")
     state["chunks"] = chunks
-    # Atomic re-ingestion: clear old chunks from PostgreSQL
-    await session.execute(
-        sql_delete(DocumentChunk).where(
-            DocumentChunk.document_id == document.id,
-            DocumentChunk.organization_id == document.organization_id,
-        )
-    )
     return {"chunks": len(chunks), "avg_tokens": sum(c.token_count for c in chunks) // len(chunks)}
 
 
@@ -344,7 +342,15 @@ async def _stage_indexing(session, document, kb, gateway, state) -> dict[str, An
                 },
             )
         )
+    # Keep the previous SQL index until replacement chunks and embeddings are ready.
+    await session.execute(
+        sql_delete(DocumentChunk).where(
+            DocumentChunk.document_id == document.id,
+            DocumentChunk.organization_id == document.organization_id,
+        )
+    )
     session.add_all(rows)
+    await session.flush()
     store = get_vector_store()
     # Replace existing vectors in ChromaDB collection
     await store.delete(document.organization_id, where={"document_id": str(document.id)})
