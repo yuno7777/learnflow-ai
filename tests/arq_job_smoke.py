@@ -1,6 +1,7 @@
 """Exercise a production job handler with CI-only Postgres and Redis services."""
 
 import asyncio
+from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from unittest.mock import patch
 from uuid import uuid4
@@ -8,12 +9,13 @@ from uuid import uuid4
 from arq import Worker
 from arq.jobs import Job as RedisJob
 from arq.jobs import JobStatus
-from sqlalchemy import event
+from sqlalchemy import event, select
 
 from learnflow.config import settings
 from learnflow.db import dispose_engine, session_scope
 from learnflow.models import Document, DocumentChunk, Job, KnowledgeBase, Organization
 from learnflow.services import jobs
+from learnflow.worker import standalone
 from learnflow.worker.main import WorkerSettings, recover_arq_dispatch
 from learnflow.worker.tasks import transform_content
 
@@ -100,12 +102,40 @@ async def main() -> None:
     try:
         await verify_job()
         await verify_job(simulate_outage=True)
+        await verify_claim_expiry()
         with patch.object(settings, "arq_defer_dispatch", True):
             await verify_job()
             await verify_concurrent_enqueue()
     finally:
         await jobs.close_arq()
         await dispose_engine()
+
+
+async def verify_claim_expiry() -> None:
+    tenant = uuid4()
+    started = datetime.now(UTC) - timedelta(seconds=standalone.CLAIM_TIMEOUT_SECONDS + 60)
+    async with session_scope() as session:
+        session.add(Organization(id=tenant, name="CI claim expiry", slug=f"ci-{tenant}"))
+        await session.flush()
+        job = Job(
+            organization_id=tenant,
+            kind="transform_content",
+            idempotency_key=f"ci-claim:{tenant}",
+            status="running",
+            started_at=started,
+        )
+        session.add(job)
+
+    async with session_scope() as session:
+        locked = await session.scalar(select(Job).where(Job.id == job.id).with_for_update())
+        assert locked is not None
+        assert await asyncio.wait_for(standalone._expire_abandoned_claims(), timeout=5) == 0
+        assert locked.status == "running"
+    assert await standalone._expire_abandoned_claims() == 1
+    async with session_scope() as session:
+        failed = await session.get(Job, job.id)
+        assert failed is not None and failed.status == "failed"
+        assert failed.error == standalone.EXPIRED_CLAIM_ERROR
 
 
 async def verify_concurrent_enqueue() -> None:

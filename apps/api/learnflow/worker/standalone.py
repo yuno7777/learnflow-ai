@@ -29,7 +29,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select, update
 
 from ..config import settings
 from ..db import dispose_engine, session_scope
@@ -42,6 +42,9 @@ log = get_logger("worker")
 
 POLL_SECONDS = 1.0  # Polling frequency interval
 RETRY_BACKOFF_SECONDS = 15  # Minimum wait time before picking up a retrying job
+CLAIM_TIMEOUT_SECONDS = 900
+CLAIM_SWEEP_SECONDS = 30
+EXPIRED_CLAIM_ERROR = "Worker claim expired. Review possible partial effects before replaying."
 
 # Dispatch map linking job kind strings to async task functions
 HANDLERS: dict[str, Any] = {
@@ -69,6 +72,7 @@ async def _claim() -> tuple[str, str, str, dict[str, Any]] | None:
                     (Job.status == "retrying") & (Job.updated_at < retry_cutoff),
                 ),
                 Job.attempts < Job.max_attempts,
+                Job.is_deleted.is_(False),
             )
             .order_by(Job.created_at)
             .limit(1)
@@ -82,7 +86,34 @@ async def _claim() -> tuple[str, str, str, dict[str, Any]] | None:
 
         # Mark running immediately to prevent subsequent polls from picking up this row
         job.status = "running"
+        job.started_at = datetime.now(UTC)
         return str(job.id), str(job.organization_id), job.kind, dict(job.payload or {})
+
+
+async def _expire_abandoned_claims() -> int:
+    """Record expired claims without retrying work whose side effects are uncertain."""
+    now = datetime.now(UTC)
+    cutoff = now - timedelta(seconds=CLAIM_TIMEOUT_SECONDS)
+    claim_time = func.coalesce(Job.started_at, Job.updated_at)
+    eligible = (
+        Job.status == "running",
+        Job.is_deleted.is_(False),
+        Job.arq_job_id.is_(None),
+        claim_time < cutoff,
+    )
+    async with session_scope() as session:
+        candidates = select(Job.id).where(*eligible).order_by(claim_time, Job.id).limit(25)
+        if session.get_bind().dialect.name == "postgresql":
+            # Task execution holds this row lock until its transaction completes.
+            candidates = candidates.with_for_update(skip_locked=True)
+        expired = await session.scalars(
+            update(Job)
+            .where(Job.id.in_(candidates), *eligible)
+            .values(status="failed", error=EXPIRED_CLAIM_ERROR, finished_at=now)
+            .returning(Job.id)
+            .execution_options(synchronize_session=False)
+        )
+        return len(expired.all())
 
 
 async def run_forever() -> None:
@@ -94,7 +125,18 @@ async def run_forever() -> None:
         poll_seconds=POLL_SECONDS,
     )
     idle = 0
+    clock = asyncio.get_running_loop().time
+    next_sweep = clock()
     while not _stopping.is_set():
+        if clock() >= next_sweep:
+            next_sweep = clock() + CLAIM_SWEEP_SECONDS
+            try:
+                expired = await _expire_abandoned_claims()
+                if expired:
+                    log.warning("worker_claims_expired", count=expired)
+            except Exception:
+                log.exception("worker_claim_sweep_failed")
+
         claimed = None
         try:
             claimed = await _claim()
