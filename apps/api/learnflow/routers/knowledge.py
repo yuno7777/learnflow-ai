@@ -29,7 +29,6 @@ from __future__ import annotations
 import asyncio
 import json
 import uuid
-from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Query, Request, UploadFile, status
 from sqlalchemy import func, select
@@ -51,7 +50,7 @@ from ..schemas.knowledge import (
     KnowledgeBaseOut,
     PipelineRunOut,
 )
-from ..services import audit, jobs
+from ..services import audit, jobs, uploads
 
 router = APIRouter(prefix="/knowledge-bases", tags=["knowledge"])
 documents_router = APIRouter(prefix="/documents", tags=["documents"])
@@ -209,11 +208,9 @@ async def upload_document(
     )
     await repo.flush()
 
-    target = Path(settings.upload_dir) / str(repo.organization_id)
-    target.mkdir(parents=True, exist_ok=True)
-    path = target / f"{document.id}{suffix}"
-    path.write_bytes(data)
-    document.storage_path = str(path)
+    document.storage_path = await uploads.store_upload(
+        repo.organization_id, document.id, suffix, data
+    )
     await repo.flush()
 
     # 4. Enqueue background ingestion task
@@ -298,7 +295,7 @@ async def reindex(
 ) -> DocumentDetail:
     """Re-runs the ingestion pipeline for a document, optionally resuming from a specific stage."""
     document = await repo.get(Document, document_id)
-    if not Path(document.storage_path).exists():
+    if not await uploads.upload_exists(document.storage_path):
         raise ValidationFailed("Original file is no longer on disk; re-upload it")
     document.status = DocumentStatus.pending
     document.progress = 0.0
@@ -333,12 +330,10 @@ async def delete_document(
     principal: PrincipalDep,
     request: Request,
 ) -> None:
-    """Deletes a document, removes vectors from ChromaDB, and deletes the file from disk."""
+    """Delete the document, its indexed vectors, and the stored original."""
     document = await repo.get(Document, document_id)
     await delete_document_vectors(document)
-    path = Path(document.storage_path)
-    if path.exists():
-        path.unlink()
+    await uploads.delete_upload(document.storage_path)
     kb = await session.get(KnowledgeBase, document.knowledge_base_id)
     await repo.delete(document)
     await session.flush()
