@@ -3,21 +3,34 @@
 import asyncio
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from uuid import uuid4
 
 from arq import Worker
 from arq.jobs import Job as RedisJob
 from arq.jobs import JobStatus
+from arq.worker import FailedJobs
 from sqlalchemy import event, select
 
 from learnflow.config import settings
 from learnflow.db import dispose_engine, session_scope
-from learnflow.models import Document, DocumentChunk, Job, KnowledgeBase, Organization
+from learnflow.models import (
+    Document,
+    DocumentChunk,
+    DocumentStatus,
+    Job,
+    KnowledgeBase,
+    Organization,
+    PipelineRun,
+    PipelineStage,
+)
+from learnflow.rag import pipeline
 from learnflow.services import jobs
 from learnflow.worker import standalone
 from learnflow.worker.main import WorkerSettings, recover_arq_dispatch
-from learnflow.worker.tasks import transform_content
+from learnflow.worker.tasks import ingest_document, transform_content
 
 
 async def verify_job(*, simulate_outage: bool = False) -> None:
@@ -102,6 +115,7 @@ async def main() -> None:
     try:
         await verify_job()
         await verify_job(simulate_outage=True)
+        await verify_ingestion_rollback()
         await verify_claim_expiry()
         with patch.object(settings, "arq_defer_dispatch", True):
             await verify_job()
@@ -109,6 +123,94 @@ async def main() -> None:
     finally:
         await jobs.close_arq()
         await dispose_engine()
+
+
+async def verify_ingestion_rollback() -> None:
+    tenant = uuid4()
+    content = b"# Handbook\n\nEmployees must obtain manager approval before booking travel."
+    indexing = pipeline._stage_indexing
+
+    async def duplicate_position(session, document, kb, gateway, state):
+        state["chunks"].append(state["chunks"][0])
+        state["vectors"].append(state["vectors"][0])
+        return await indexing(session, document, kb, gateway, state)
+
+    with TemporaryDirectory() as directory:
+        path = Path(directory) / "handbook.md"
+        path.write_bytes(content)
+        async with session_scope() as session:
+            session.add(Organization(id=tenant, name="CI rollback", slug=f"ci-{tenant}"))
+            await session.flush()
+            kb = KnowledgeBase(
+                organization_id=tenant,
+                name="Handbook",
+                embedding_model="mock-embed",
+                chunk_size_tokens=128,
+                chunk_overlap_tokens=0,
+            )
+            session.add(kb)
+            await session.flush()
+            document = Document(
+                organization_id=tenant,
+                knowledge_base_id=kb.id,
+                filename=path.name,
+                content_type="text/markdown",
+                size_bytes=len(content),
+                checksum=sha256(content).hexdigest(),
+                storage_path=str(path),
+            )
+            session.add(document)
+            await session.flush()
+            previous = DocumentChunk(
+                organization_id=tenant,
+                knowledge_base_id=kb.id,
+                document_id=document.id,
+                vector_id=f"{document.id}:0",
+                position=0,
+                content="Previous chunk",
+                token_count=2,
+            )
+            session.add(previous)
+            job = await jobs.enqueue(
+                session,
+                tenant,
+                "ingest_document",
+                idempotency_key=f"ci-reindex:{tenant}",
+                document_id=str(document.id),
+            )
+
+        worker = Worker(
+            functions=[ingest_document],
+            redis_settings=WorkerSettings.redis_settings,
+            burst=True,
+            handle_signals=False,
+        )
+        try:
+            with patch.object(pipeline, "_stage_indexing", duplicate_position):
+                await asyncio.wait_for(worker.run_check(), timeout=30)
+        except FailedJobs as exc:
+            assert exc.count == 1
+        else:
+            raise AssertionError("Expected the indexing constraint to fail")
+        finally:
+            await worker.close()
+
+    async with session_scope() as session:
+        prior_chunk = await session.get(DocumentChunk, previous.id)
+        assert prior_chunk is not None and prior_chunk.content == "Previous chunk"
+        stored_document = await session.get(Document, document.id)
+        assert stored_document is not None and stored_document.status == DocumentStatus.failed
+        audit = await session.scalar(
+            select(PipelineRun).where(
+                PipelineRun.document_id == document.id,
+                PipelineRun.stage == PipelineStage.indexing,
+            )
+        )
+        assert audit is not None and audit.status == "failed" and audit.finished_at is not None
+        assert "duplicate key" in audit.error
+        stored_job = await session.get(Job, job.id)
+        assert stored_job is not None and stored_job.status == "failed"
+        assert stored_job.error == "RuntimeError: indexing: unexpected error"
 
 
 async def verify_claim_expiry() -> None:

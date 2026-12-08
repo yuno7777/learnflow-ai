@@ -7,6 +7,7 @@ from typing import Any
 import pytest
 from httpx import AsyncClient
 
+from learnflow.rag import pipeline
 from learnflow.rag.chunking import chunk_segments, count_tokens
 from learnflow.rag.extract import Segment, clean, validate_upload
 from learnflow.worker.tasks import ingest_document
@@ -148,6 +149,40 @@ async def test_pipeline_failure_is_recorded_not_swallowed(client: AsyncClient, o
     assert detail["error"]
     failed = [r for r in detail["runs"] if r["status"] == "failed"]
     assert failed and failed[0]["error"]
+
+
+async def test_failed_reindex_keeps_previous_chunks_and_audit(
+    client: AsyncClient, org_a: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    kb_id = await _create_kb(client, org_a)
+    document = await _upload(client, org_a, kb_id)
+    await _ingest(document, org_a)
+    document_url = f"/api/v1/documents/{document['id']}"
+    headers = auth(org_a)
+    before = (await client.get(f"{document_url}/chunks", headers=headers)).json()["items"]
+    assert before
+    indexing = pipeline._stage_indexing
+
+    async def duplicate_position(session, document, kb, gateway, state):
+        state["chunks"].append(state["chunks"][0])
+        state["vectors"].append(state["vectors"][0])
+        return await indexing(session, document, kb, gateway, state)
+
+    monkeypatch.setattr(pipeline, "_stage_indexing", duplicate_position)
+    retry = await client.post(f"{document_url}/reindex", headers=headers)
+    assert retry.status_code == 202, retry.text
+    with pytest.raises(RuntimeError, match="indexing: unexpected error"):
+        await _ingest(retry.json(), org_a)
+
+    after = (await client.get(f"{document_url}/chunks", headers=headers)).json()["items"]
+    assert after == before
+    detail = (await client.get(document_url, headers=headers)).json()
+    assert detail["status"] == "failed"
+    failed = [run for run in detail["runs"] if run["status"] == "failed"]
+    assert [(run["stage"], run["attempt"]) for run in failed] == [("indexing", 2)]
+    job = (await client.get(f"/api/v1/jobs/{retry.json()['job_id']}", headers=headers)).json()
+    assert job["status"] == "retrying"
+    assert "indexing: unexpected error" in job["error"]
 
 
 # ------------------------------------------------------------------ retrieval
