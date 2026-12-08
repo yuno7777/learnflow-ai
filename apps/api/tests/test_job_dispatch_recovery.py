@@ -1,9 +1,11 @@
 """Regression coverage for an outage during ARQ enqueue."""
 
 import uuid
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock
 
 import pytest
+from arq.jobs import JobStatus
 
 from learnflow.config import settings
 from learnflow.models import Job
@@ -75,3 +77,43 @@ async def test_deferred_dispatch_publishes_only_committed_jobs(
         )
     else:
         arq.enqueue_job.assert_not_awaited()
+
+
+async def test_lost_delivery_recovery_skips_existing_and_started_jobs(
+    sessionmaker_fixture, monkeypatch
+):
+    monkeypatch.setattr(settings, "job_queue", "arq")
+    monkeypatch.setattr(settings, "arq_defer_dispatch", True)
+    monkeypatch.setattr(settings, "arq_durable_claims", True)
+    arq = AsyncMock()
+    tenant = uuid.uuid4()
+    past = datetime.now(UTC) - timedelta(minutes=1)
+
+    async with sessionmaker_fixture.begin() as session:
+        for status, attempts, due in (
+            ("queued", 0, past),
+            ("queued", 0, None),
+            ("retrying", 1, past),
+            ("running", 1, past),
+        ):
+            delivery_id = str(uuid.uuid4())
+            session.add(
+                Job(
+                    organization_id=tenant,
+                    kind="ingest_document",
+                    idempotency_key=delivery_id,
+                    arq_job_id=delivery_id,
+                    status=status,
+                    attempts=attempts,
+                    arq_reconcile_after=due,
+                )
+            )
+
+    lookup = AsyncMock(return_value=JobStatus.queued)
+    monkeypatch.setattr(jobs.RedisJob, "status", lookup)
+    async with sessionmaker_fixture.begin() as session:
+        assert await jobs.recover_lost_arq_deliveries(session, arq) == 0
+    async with sessionmaker_fixture.begin() as session:
+        assert await jobs.recover_lost_arq_deliveries(session, arq) == 0
+    lookup.assert_awaited_once()
+    arq.enqueue_job.assert_not_awaited()

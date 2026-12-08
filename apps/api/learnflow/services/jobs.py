@@ -30,6 +30,8 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from arq.connections import ArqRedis, RedisSettings, create_pool
+from arq.jobs import Job as RedisJob
+from arq.jobs import JobStatus
 from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
@@ -45,6 +47,7 @@ log = get_logger(__name__)
 TERMINAL_STATUSES = frozenset({"failed", "succeeded"})
 ARQ_JOB_TIMEOUT_SECONDS = 900
 ARQ_LEASE_SECONDS = ARQ_JOB_TIMEOUT_SECONDS + 60
+ARQ_RECONCILE_INTERVAL = timedelta(minutes=1)
 EXPIRED_ARQ_LEASE = "ARQ execution lease expired. Review possible partial effects before replaying."
 
 _pool: ArqRedis | None = None
@@ -66,13 +69,16 @@ async def close_arq() -> None:
     _pool = None
 
 
-async def _publish(arq: ArqRedis, job: Job) -> None:
+async def _publish(arq: ArqRedis, job: Job) -> bool:
     redis_id = f"job:{job.id}"
-    await arq.enqueue_job(
+    delivery = await arq.enqueue_job(
         job.kind, str(job.id), str(job.organization_id), _job_id=redis_id, **job.payload
     )
     # ARQ returns None if this ID is already queued or has a retained result.
     job.arq_job_id = redis_id
+    if settings.arq_defer_dispatch and settings.arq_durable_claims:
+        job.arq_reconcile_after = datetime.now(UTC) + ARQ_RECONCILE_INTERVAL
+    return delivery is not None
 
 
 async def recover_undispatched(session: AsyncSession, arq: ArqRedis) -> int:
@@ -97,6 +103,37 @@ async def recover_undispatched(session: AsyncSession, arq: ArqRedis) -> int:
             break
         dispatched += 1
     return dispatched
+
+
+async def recover_lost_arq_deliveries(session: AsyncSession, arq: ArqRedis) -> int:
+    """Restore missing Redis deliveries for jobs that have never claimed execution."""
+    if settings.job_queue == "database" or not (
+        settings.arq_defer_dispatch and settings.arq_durable_claims
+    ):
+        return 0
+
+    candidates = await session.scalars(
+        select(Job)
+        .where(
+            Job.status == "queued",
+            Job.attempts == 0,
+            Job.arq_job_id.is_not(None),
+            Job.is_deleted.is_(False),
+            Job.arq_reconcile_after <= datetime.now(UTC),
+        )
+        .order_by(Job.arq_reconcile_after, Job.id)
+        .limit(25)
+        .with_for_update(skip_locked=True)
+    )
+    republished = 0
+    for job in candidates:
+        if job.arq_job_id is None:
+            continue
+        status = await RedisJob(job.arq_job_id, arq).status()
+        job.arq_reconcile_after = datetime.now(UTC) + ARQ_RECONCILE_INTERVAL
+        if status == JobStatus.not_found and await _publish(arq, job):
+            republished += 1
+    return republished
 
 
 async def _existing_job(
@@ -238,6 +275,7 @@ async def claim_arq(
             started_at=now,
             progress=0.0,
             arq_lease_expires_at=expiry,
+            arq_reconcile_after=None,
             finished_at=None,
         )
         .returning(Job)

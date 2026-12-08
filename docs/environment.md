@@ -31,6 +31,12 @@ default that ends up in production.
 | `REDIS_URL` | `redis://localhost:6379/0` | Queue, pub/sub and rate limiting |
 | `ARQ_DEFER_DISPATCH` | `false` | Set to `true` to have the ARQ worker publish jobs from the committed database ledger. Run at least one ARQ worker. Jobs can wait for the next 15-second dispatch cycle. |
 | `ARQ_DURABLE_CLAIMS` | `false` | Set to `true` on all ARQ workers after migrating the job ledger. A worker records its attempt before execution. Interrupted attempts expire into a failed state for review before replay. |
+
+Enable both ARQ flags on all workers to recover new deliveries lost from Redis before
+the first execution attempt. Workers check each eligible delivery after one minute and
+reuse its original delivery ID. Drain workers before changing these flags to keep
+execution claims consistent during the transition. Review expired execution claims
+before replaying them.
 | `CHROMA_HOST` / `CHROMA_PORT` | `localhost` / `8001` | HTTP client |
 | `CHROMA_PERSIST_DIR` | unset | When set, Chroma runs **embedded on disk** and the host/port are ignored — useful for local dev and CI |
 

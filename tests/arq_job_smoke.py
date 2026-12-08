@@ -9,6 +9,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from arq import Worker
+from arq.constants import default_queue_name, job_key_prefix
 from arq.jobs import Job as RedisJob
 from arq.jobs import JobStatus
 from arq.worker import FailedJobs
@@ -29,11 +30,15 @@ from learnflow.models import (
 from learnflow.rag import pipeline
 from learnflow.services import jobs
 from learnflow.worker import standalone
-from learnflow.worker.main import WorkerSettings, recover_arq_dispatch
+from learnflow.worker.main import (
+    WorkerSettings,
+    reconcile_arq_deliveries,
+    recover_arq_dispatch,
+)
 from learnflow.worker.tasks import ingest_document, transform_content
 
 
-async def verify_job(*, simulate_outage: bool = False) -> None:
+async def verify_job(*, simulate_outage: bool = False, lose_delivery: bool = False) -> None:
     tenant = uuid4()
     content = "Employees must obtain manager approval before booking travel."
     async with session_scope() as session:
@@ -89,6 +94,24 @@ async def verify_job(*, simulate_outage: bool = False) -> None:
     if dispatch_deferred:
         await recover_arq_dispatch({"redis": await jobs.get_arq()})
 
+    if lose_delivery:
+        redis = await jobs.get_arq()
+        redis_job = RedisJob(redis_id, redis)
+        assert await redis_job.status() == JobStatus.queued
+        async with redis.pipeline(transaction=True) as transaction:
+            transaction.delete(job_key_prefix + redis_id)
+            transaction.zrem(default_queue_name, redis_id)
+            assert await transaction.execute() == [1, 1]
+        assert await redis_job.status() == JobStatus.not_found
+        async with session_scope() as session:
+            queued = await session.get(Job, job_id)
+            assert queued is not None and queued.arq_reconcile_after is not None
+            queued.arq_reconcile_after = datetime.now(UTC) - timedelta(seconds=1)
+        await reconcile_arq_deliveries({"redis": redis})
+        assert await redis_job.status() == JobStatus.queued
+        async with session_scope() as session:
+            assert await jobs.recover_lost_arq_deliveries(session, redis) == 0
+
     worker = Worker(
         functions=[transform_content],
         redis_settings=WorkerSettings.redis_settings,
@@ -108,6 +131,7 @@ async def verify_job(*, simulate_outage: bool = False) -> None:
         assert completed.status == "succeeded"
         assert completed.attempts == 1
         assert completed.arq_lease_expires_at is None
+        assert completed.arq_reconcile_after is None
         assert completed.result["output_type"] == "summary"
         assert completed.result["body"]
 
@@ -123,6 +147,8 @@ async def main() -> None:
             await verify_job()
         with patch.object(settings, "arq_defer_dispatch", True):
             await verify_job()
+            with patch.object(settings, "arq_durable_claims", True):
+                await verify_job(lose_delivery=True)
             await verify_concurrent_enqueue()
     finally:
         await jobs.close_arq()
