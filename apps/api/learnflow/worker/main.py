@@ -62,6 +62,13 @@ async def expire_arq_execution_claims(ctx: dict) -> None:
         log.warning("arq_execution_claims_expired", count=count)
 
 
+async def reconcile_arq_deliveries(ctx: dict) -> None:
+    async with session_scope() as session:
+        count = await job_service.recover_lost_arq_deliveries(session, ctx["redis"])
+    if count:
+        log.info("arq_deliveries_restored", count=count)
+
+
 async def sync_n8n_executions(ctx: dict) -> int:
     """Cron job: Reconciles workflow executions stuck in 'running' state with n8n."""
     from ..automation import n8n_client
@@ -179,6 +186,7 @@ class WorkerSettings:
     cron_jobs = [
         cron(recover_arq_dispatch, second={0, 15, 30, 45}, timeout=10),
         cron(expire_arq_execution_claims, second=5, timeout=10),
+        cron(reconcile_arq_deliveries, second={10, 25, 40, 55}, timeout=10),
         cron(
             sync_n8n_executions, minute={0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55}
         ),  # Every 5 min
