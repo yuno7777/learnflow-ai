@@ -36,7 +36,12 @@ async def test_redis_recovery_reuses_the_delivery_id(
     async with sessionmaker_fixture.begin() as session:
         assert await jobs.recover_undispatched(session, arq) == 1
     arq.enqueue_job.assert_awaited_once_with(
-        "ingest_document", str(job_id), str(tenant), _job_id=delivery_id, document_id=document
+        "ingest_document",
+        str(job_id),
+        str(tenant),
+        _job_id=delivery_id,
+        _queue_name=settings.arq_queue_name,
+        document_id=document,
     )
 
     async with sessionmaker_fixture.begin() as session:
@@ -73,7 +78,11 @@ async def test_deferred_dispatch_publishes_only_committed_jobs(
     get_arq.assert_not_awaited()
     if commit_job:
         arq.enqueue_job.assert_awaited_once_with(
-            "ingest_document", str(job_id), str(tenant), _job_id=f"job:{job_id}"
+            "ingest_document",
+            str(job_id),
+            str(tenant),
+            _job_id=f"job:{job_id}",
+            _queue_name=settings.arq_queue_name,
         )
     else:
         arq.enqueue_job.assert_not_awaited()

@@ -75,6 +75,7 @@ class Settings(BaseSettings):
     # 3. Job Queue mode: "arq" (uses Redis) or "database" (polls `jobs` table via standalone
     # worker).
     job_queue: str = "arq"
+    arq_queue_name: str = Field(default="arq:queue", min_length=1, max_length=80)
     # Use committed job rows for all ARQ publishes and skip Redis inside the request.
     arq_defer_dispatch: bool = False
     arq_durable_claims: bool = False
