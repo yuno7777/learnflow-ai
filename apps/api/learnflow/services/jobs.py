@@ -31,6 +31,8 @@ from typing import Any
 
 from arq.connections import ArqRedis, RedisSettings, create_pool
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..config import settings
@@ -94,6 +96,17 @@ async def recover_undispatched(session: AsyncSession, arq: ArqRedis) -> int:
     return dispatched
 
 
+async def _existing_job(
+    session: AsyncSession, organization_id: uuid.UUID, kind: str, idempotency_key: str
+) -> Job | None:
+    job = await session.scalar(select(Job).where(Job.idempotency_key == idempotency_key))
+    if job is not None:
+        if job.organization_id != organization_id:
+            raise Conflict("Idempotency key is already in use")
+        log.info("job_idempotent_hit", kind=kind, job_id=str(job.id))
+    return job
+
+
 async def enqueue(
     session: AsyncSession,
     organization_id: uuid.UUID,
@@ -122,28 +135,36 @@ async def enqueue(
     Returns:
         Job: The created or existing Job model instance.
     """
-    # 1. Check for existing idempotent job
-    existing = await session.scalar(select(Job).where(Job.idempotency_key == idempotency_key))
+    existing = await _existing_job(session, organization_id, kind, idempotency_key)
     if existing is not None:
-        if existing.organization_id != organization_id:
-            raise Conflict("Idempotency key is already in use")
-        log.info("job_idempotent_hit", kind=kind, job_id=str(existing.id))
         return existing
 
-    # 2. Persist new Job record to PostgreSQL ledger
-    job = Job(
-        organization_id=organization_id,
-        kind=kind,
-        status="queued",
-        idempotency_key=idempotency_key,
-        resource_type=resource_type,
-        resource_id=resource_id,
-        max_attempts=max_attempts,
-        callback_url=callback_url,
-        payload=task_kwargs,
-    )
-    session.add(job)
+    # Flush pending caller changes, including any tenant created in this transaction.
     await session.flush()
+    # Only the producer that inserts a new ledger row may publish it.
+    insert = sqlite_insert if session.get_bind().dialect.name == "sqlite" else pg_insert
+    statement = (
+        insert(Job)
+        .values(
+            organization_id=organization_id,
+            kind=kind,
+            status="queued",
+            idempotency_key=idempotency_key,
+            resource_type=resource_type,
+            resource_id=resource_id,
+            max_attempts=max_attempts,
+            callback_url=callback_url,
+            payload=task_kwargs,
+        )
+        .on_conflict_do_nothing(index_elements=[Job.idempotency_key])
+        .returning(Job)
+    )
+    job = await session.scalar(statement)
+    if job is None:
+        existing = await _existing_job(session, organization_id, kind, idempotency_key)
+        if existing is None:
+            raise Conflict("Idempotent job changed during scheduling")
+        return existing
 
     # The standalone worker or the Redis dispatcher reads committed jobs.
     if settings.job_queue == "database" or settings.arq_defer_dispatch:
