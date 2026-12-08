@@ -88,5 +88,14 @@ jobs:
           LLM_PROVIDER: mock
           EMBEDDING_PROVIDER: mock
         run: python tests/pgvector_write_smoke.py
+      - name: Measure migration retrieval parity and latency
+        run: python tests/vector_migration_benchmark.py > "$RUNNER_TEMP/vector-migration-benchmark.json"
+      - name: Upload vector migration measurements
+        uses: actions/upload-artifact@v4
+        with:
+          name: vector-migration-benchmark
+          path: ${{ runner.temp }}/vector-migration-benchmark.json
+          if-no-files-found: error
+          retention-days: 14
       - if: failure()
         run: docker compose logs chromadb
