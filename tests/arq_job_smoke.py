@@ -6,6 +6,10 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from arq import Worker
+from arq.jobs import Job as RedisJob
+from arq.jobs import JobStatus
+from sqlalchemy import event
+
 from learnflow.config import settings
 from learnflow.db import dispose_engine, session_scope
 from learnflow.models import Document, DocumentChunk, Job, KnowledgeBase, Organization
@@ -98,9 +102,44 @@ async def main() -> None:
         await verify_job(simulate_outage=True)
         with patch.object(settings, "arq_defer_dispatch", True):
             await verify_job()
+            await verify_concurrent_enqueue()
     finally:
         await jobs.close_arq()
         await dispose_engine()
+
+
+async def verify_concurrent_enqueue() -> None:
+    tenant = uuid4()
+    key = f"ci-concurrent:{tenant}"
+    task = {"idempotency_key": key, "document_ids": [], "output_type": "summary"}
+    competing_insert = asyncio.Event()
+
+    async def enqueue_competitor():
+        async with session_scope() as session:
+            connection = await session.connection()
+
+            @event.listens_for(connection.sync_connection, "before_cursor_execute")
+            def on_execute(conn, cursor, statement, parameters, context, executemany):
+                if statement.startswith("INSERT INTO jobs"):
+                    competing_insert.set()
+
+            job = await jobs.enqueue(session, tenant, "transform_content", **task)
+            return job.id
+
+    async with session_scope() as session:
+        session.add(Organization(id=tenant, name="CI job race", slug=f"ci-{tenant}"))
+
+    async with asyncio.TaskGroup() as group:
+        async with session_scope() as session:
+            first = await jobs.enqueue(session, tenant, "transform_content", **task)
+            competitor = group.create_task(enqueue_competitor())
+            await asyncio.wait_for(competing_insert.wait(), timeout=10)
+        assert await asyncio.wait_for(competitor, timeout=10) == first.id
+
+    redis = await jobs.get_arq()
+    async with session_scope() as session:
+        assert await jobs.recover_undispatched(session, redis) == 1
+    assert await RedisJob(f"job:{first.id}", redis).status() == JobStatus.queued
 
 
 if __name__ == "__main__":
