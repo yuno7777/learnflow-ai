@@ -55,6 +55,13 @@ async def recover_arq_dispatch(ctx: dict) -> None:
         log.info("job_dispatch_recovered", count=count)
 
 
+async def expire_arq_execution_claims(ctx: dict) -> None:
+    async with session_scope() as session:
+        count = await job_service.expire_arq_claims(session)
+    if count:
+        log.warning("arq_execution_claims_expired", count=count)
+
+
 async def sync_n8n_executions(ctx: dict) -> int:
     """Cron job: Reconciles workflow executions stuck in 'running' state with n8n."""
     from ..automation import n8n_client
@@ -171,6 +178,7 @@ class WorkerSettings:
     # Registered recurring cron schedules
     cron_jobs = [
         cron(recover_arq_dispatch, second={0, 15, 30, 45}, timeout=10),
+        cron(expire_arq_execution_claims, second=5, timeout=10),
         cron(
             sync_n8n_executions, minute={0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55}
         ),  # Every 5 min
@@ -180,6 +188,6 @@ class WorkerSettings:
     on_startup = startup
     on_shutdown = shutdown
     max_tries = 3  # Maximum automatic retries per task
-    job_timeout = 900  # 15 minutes timeout for heavy AI generation/ingestion
+    job_timeout = job_service.ARQ_JOB_TIMEOUT_SECONDS
     keep_result = 3600  # Retain completed job status in Redis for 1 hour
     max_jobs = 5  # Concurrency limit per worker process

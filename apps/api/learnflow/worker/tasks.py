@@ -35,6 +35,7 @@ from typing import Any
 from arq import Retry
 
 from ..ai.gateway import AIGateway
+from ..config import settings
 from ..db import session_scope
 from ..logging import get_logger
 from ..models import (
@@ -56,22 +57,34 @@ log = get_logger("worker")
 
 async def _run(job_id: str, organization_id: str, kind: str, body, *, ctx: dict):
     """Shared job execution wrapper handling session scope, error logging, and ARQ retries."""
+    job_uuid, tenant = uuid.UUID(job_id), uuid.UUID(organization_id)
+    durable = settings.arq_durable_claims and "job_try" in ctx
+    if durable:
+        async with session_scope() as session:
+            claimed, expiry = await job_service.claim_arq(session, job_uuid, tenant, kind)
+        if claimed is None:
+            return _missing_job(job_id, kind, ctx)
+        if expiry is None:
+            return _job_not_executed(claimed)
+
     failure: Exception | None = None
     result: Any = None
     async with session_scope() as session:
-        job = await job_service.start(session, uuid.UUID(job_id), uuid.UUID(organization_id), kind)
+        if durable:
+            assert expiry is not None
+            job = await job_service.lock_arq_claim(session, job_uuid, tenant, kind, expiry)
+            if job is None:
+                log.warning("job_claim_unavailable", job_id=job_id, kind=kind)
+                return {"error": "job_claim_unavailable"}
+        else:
+            job = await job_service.start(session, job_uuid, tenant, kind)
         if job is None:
-            log.warning("job_missing", job_id=job_id, kind=kind)
-            # Redis can deliver before the transaction inserting the job commits.
-            # ARQ retries are bounded by WorkerSettings.max_tries; tenant and kind
-            # validation is repeated on every attempt.
-            if "job_try" in ctx:
-                raise Retry(defer=min(2 ** (ctx["job_try"] - 1), 10))
-            return {"error": "job_missing"}
-        if job.status in job_service.TERMINAL_STATUSES:
-            log.info("job_already_finished", job_id=job_id, kind=kind, status=job.status)
-            return job.result if job.status == "succeeded" else {"error": "job_failed"}
-        gateway = AIGateway(session, uuid.UUID(organization_id))
+            return _missing_job(job_id, kind, ctx)
+        if job.status in job_service.TERMINAL_STATUSES or (
+            not durable and job.arq_lease_expires_at is not None
+        ):
+            return _job_not_executed(job)
+        gateway = AIGateway(session, tenant)
         try:
             result = await body(session, gateway, job)
         except Exception as exc:
@@ -92,6 +105,21 @@ async def _run(job_id: str, organization_id: str, kind: str, body, *, ctx: dict)
         log.error("job_failed", kind=kind, job_id=job_id, error=str(failure))
         raise failure  # Let the active executor record or intentionally retry the delivery
     return result
+
+
+def _missing_job(job_id: str, kind: str, ctx: dict) -> dict[str, str]:
+    log.warning("job_missing", job_id=job_id, kind=kind)
+    # Inline publication can deliver before the transaction inserting the job commits.
+    if "job_try" in ctx:
+        raise Retry(defer=min(2 ** (ctx["job_try"] - 1), 10))
+    return {"error": "job_missing"}
+
+
+def _job_not_executed(job: Job) -> dict[str, Any]:
+    log.info("job_not_executed", job_id=str(job.id), kind=job.kind, status=job.status)
+    if job.status == "succeeded":
+        return job.result
+    return {"error": "job_failed" if job.status == "failed" else "job_already_claimed"}
 
 
 async def ingest_document(
