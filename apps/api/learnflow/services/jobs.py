@@ -26,11 +26,11 @@ a permanent audit trail, tracks attempt counts, and can reconcile stuck jobs.
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from arq.connections import ArqRedis, RedisSettings, create_pool
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -43,6 +43,9 @@ from ..models import Job
 log = get_logger(__name__)
 
 TERMINAL_STATUSES = frozenset({"failed", "succeeded"})
+ARQ_JOB_TIMEOUT_SECONDS = 900
+ARQ_LEASE_SECONDS = ARQ_JOB_TIMEOUT_SECONDS + 60
+EXPIRED_ARQ_LEASE = "ARQ execution lease expired. Review possible partial effects before replaying."
 
 _pool: ArqRedis | None = None
 
@@ -180,23 +183,115 @@ async def enqueue(
     return job
 
 
-async def start(
+async def _lock_job(
     session: AsyncSession, job_id: uuid.UUID, organization_id: uuid.UUID, kind: str
 ) -> Job | None:
-    """Lock a delivery's ledger row and start it unless it already finished."""
-    job = await session.scalar(
+    return await session.scalar(
         select(Job)
-        .where(Job.id == job_id, Job.organization_id == organization_id, Job.kind == kind)
+        .where(
+            Job.id == job_id,
+            Job.organization_id == organization_id,
+            Job.kind == kind,
+            Job.is_deleted.is_(False),
+        )
         .with_for_update()
     )
-    if job is None or job.status in TERMINAL_STATUSES:
-        return job
+
+
+def _mark_running(job: Job) -> None:
     job.status = "running"
     job.attempts += 1
     job.started_at = datetime.now(UTC)
     job.progress = 0.0
-    await session.flush()
+
+
+async def start(
+    session: AsyncSession, job_id: uuid.UUID, organization_id: uuid.UUID, kind: str
+) -> Job | None:
+    """Lock and start a job that uses the existing single-transaction path."""
+    job = await _lock_job(session, job_id, organization_id, kind)
+    if job is not None and job.status not in TERMINAL_STATUSES and job.arq_lease_expires_at is None:
+        _mark_running(job)
+        await session.flush()
     return job
+
+
+async def claim_arq(
+    session: AsyncSession, job_id: uuid.UUID, organization_id: uuid.UUID, kind: str
+) -> tuple[Job | None, datetime | None]:
+    """Record ownership and the attempt in a transaction before task effects begin."""
+    now = datetime.now(UTC)
+    expiry = now + timedelta(seconds=ARQ_LEASE_SECONDS)
+    job = await session.scalar(
+        update(Job)
+        .where(
+            Job.id == job_id,
+            Job.organization_id == organization_id,
+            Job.kind == kind,
+            Job.is_deleted.is_(False),
+            Job.status.in_(("queued", "retrying")),
+            Job.attempts < Job.max_attempts,
+        )
+        .values(
+            status="running",
+            attempts=Job.attempts + 1,
+            started_at=now,
+            progress=0.0,
+            arq_lease_expires_at=expiry,
+            finished_at=None,
+        )
+        .returning(Job)
+    )
+    if job is not None:
+        return job, expiry
+    job = await _lock_job(session, job_id, organization_id, kind)
+    if job and job.status in {"queued", "retrying"} and job.attempts >= job.max_attempts:
+        await fail(session, job, "ARQ job exhausted its attempt limit", retryable=False)
+    return job, None
+
+
+async def lock_arq_claim(
+    session: AsyncSession,
+    job_id: uuid.UUID,
+    organization_id: uuid.UUID,
+    kind: str,
+    expiry: datetime,
+) -> Job | None:
+    """Hold the ledger row throughout execution only if this claim is still active."""
+    eligible = (
+        Job.id == job_id,
+        Job.organization_id == organization_id,
+        Job.kind == kind,
+        Job.is_deleted.is_(False),
+        Job.status == "running",
+        Job.arq_lease_expires_at == expiry,
+        Job.arq_lease_expires_at > datetime.now(UTC),
+    )
+    if session.get_bind().dialect.name == "sqlite":
+        # SQLite has no row lock. A guarded write holds its writer lock through execution.
+        return await session.scalar(
+            update(Job).where(*eligible).values(arq_lease_expires_at=expiry).returning(Job)
+        )
+    return await session.scalar(select(Job).where(*eligible).with_for_update())
+
+
+async def expire_arq_claims(session: AsyncSession) -> int:
+    """Record stale ARQ attempts for review while skipping active Postgres row locks."""
+    expired = await session.scalars(
+        select(Job)
+        .where(
+            Job.status == "running",
+            Job.is_deleted.is_(False),
+            Job.arq_lease_expires_at <= datetime.now(UTC),
+        )
+        .order_by(Job.arq_lease_expires_at, Job.id)
+        .limit(25)
+        .with_for_update(skip_locked=True)
+    )
+    jobs = expired.all()
+    for job in jobs:
+        await fail(session, job, EXPIRED_ARQ_LEASE, retryable=False)
+    return len(jobs)
 
 
 async def progress(
@@ -215,6 +310,7 @@ async def finish(session: AsyncSession, job: Job, *, result: dict[str, Any] | No
     job.progress = 1.0
     job.result = result or {}
     job.finished_at = datetime.now(UTC)
+    job.arq_lease_expires_at = None
     await session.flush()
 
 
@@ -223,4 +319,5 @@ async def fail(session: AsyncSession, job: Job, error: str, *, retryable: bool =
     job.status = "retrying" if retryable and job.attempts < job.max_attempts else "failed"
     job.error = error[:2000]
     job.finished_at = datetime.now(UTC)
+    job.arq_lease_expires_at = None
     await session.flush()

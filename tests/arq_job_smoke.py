@@ -107,6 +107,7 @@ async def verify_job(*, simulate_outage: bool = False) -> None:
         assert completed.arq_job_id == redis_id
         assert completed.status == "succeeded"
         assert completed.attempts == 1
+        assert completed.arq_lease_expires_at is None
         assert completed.result["output_type"] == "summary"
         assert completed.result["body"]
 
@@ -117,6 +118,9 @@ async def main() -> None:
         await verify_job(simulate_outage=True)
         await verify_ingestion_rollback()
         await verify_claim_expiry()
+        await verify_arq_lease_expiry()
+        with patch.object(settings, "arq_durable_claims", True):
+            await verify_job()
         with patch.object(settings, "arq_defer_dispatch", True):
             await verify_job()
             await verify_concurrent_enqueue()
@@ -238,6 +242,33 @@ async def verify_claim_expiry() -> None:
         failed = await session.get(Job, job.id)
         assert failed is not None and failed.status == "failed"
         assert failed.error == standalone.EXPIRED_CLAIM_ERROR
+
+
+async def verify_arq_lease_expiry() -> None:
+    tenant = uuid4()
+    async with session_scope() as session:
+        session.add(Organization(id=tenant, name="CI ARQ lease", slug=f"ci-{tenant}"))
+        await session.flush()
+        job = Job(
+            organization_id=tenant,
+            kind="transform_content",
+            idempotency_key=f"ci-lease:{tenant}",
+            status="running",
+            attempts=1,
+            arq_lease_expires_at=datetime.now(UTC) - timedelta(seconds=1),
+        )
+        session.add(job)
+    async with session_scope() as session:
+        lock = await session.scalar(select(Job).where(Job.id == job.id).with_for_update())
+        assert lock is not None
+        async with session_scope() as sweeper:
+            assert await asyncio.wait_for(jobs.expire_arq_claims(sweeper), timeout=5) == 0
+    async with session_scope() as session:
+        assert await jobs.expire_arq_claims(session) == 1
+    async with session_scope() as session:
+        failed = await session.get(Job, job.id)
+        assert failed is not None and failed.status == "failed"
+        assert failed.attempts == 1 and failed.error == jobs.EXPIRED_ARQ_LEASE
 
 
 async def verify_concurrent_enqueue() -> None:

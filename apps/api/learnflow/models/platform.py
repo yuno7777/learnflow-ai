@@ -100,6 +100,9 @@ class Job(TenantEntity):
     __table_args__ = (UniqueConstraint("idempotency_key", name="uq_job_idempotency"),)
 
     arq_job_id: Mapped[str | None] = mapped_column(String(80), index=True)
+    arq_lease_expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), index=True
+    )
     kind: Mapped[str] = mapped_column(String(60), nullable=False, index=True)
     status: Mapped[str] = mapped_column(String(24), default="queued", nullable=False, index=True)
     progress: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
