@@ -351,10 +351,7 @@ async def _stage_indexing(session, document, kb, gateway, state) -> dict[str, An
     )
     session.add_all(rows)
     await session.flush()
-    store = get_vector_store()
-    # Replace existing vectors in ChromaDB collection
-    await store.delete(document.organization_id, where={"document_id": str(document.id)})
-    await store.upsert(document.organization_id, records)
+    await get_vector_store().replace_document(document.organization_id, document.id, records)
     state["chunk_rows"] = rows
     return {"indexed": len(records)}
 
