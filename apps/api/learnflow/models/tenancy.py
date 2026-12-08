@@ -78,6 +78,7 @@ ROLE_PERMISSIONS: dict[str, set[Role]] = {
     },
     "apikey:manage": {Role.platform_admin, Role.org_admin},
     "audit:read": {Role.platform_admin, Role.org_admin},
+    "job:replay": {Role.platform_admin, Role.org_admin},
     "rag:query": {
         Role.platform_admin,
         Role.org_admin,

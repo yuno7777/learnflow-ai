@@ -279,5 +279,6 @@ curl -X POST localhost:8000/api/v1/webhooks/n8n/callback \
 | GET/POST/DELETE | `/api-keys` | The raw key is returned exactly once |
 | GET | `/audit-logs` | `?action=&resource_type=` |
 | GET | `/jobs`, `/jobs/{id}` | Background job ledger |
+| POST | `/jobs/{id}/replay` | Replay a failed content transformation with a required `reason` |
 | GET | `/integrations` | Live health of every dependency |
 | GET | `/health`, `/health/ready` | `/health/ready` returns 503 when degraded |

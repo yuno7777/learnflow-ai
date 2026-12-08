@@ -1,10 +1,10 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 
 from ..models import ExecutionStatus, TriggerType
 from .common import ORMModel
@@ -191,6 +191,10 @@ class AuditLogOut(ORMModel):
     ip_address: str | None
     details: dict[str, Any]
     created_at: datetime
+
+
+class JobReplayRequest(BaseModel):
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
 
 
 class JobOut(ORMModel):

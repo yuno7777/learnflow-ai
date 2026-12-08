@@ -26,14 +26,21 @@ from fastapi import APIRouter, Depends, Query, Request, status
 from ..automation import n8n_client
 from ..config import settings
 from ..deps import PrincipalDep, RepoDep, SessionDep, require
-from ..errors import Conflict
+from ..errors import Conflict, Forbidden, NotFound
 from ..models import APIKey, AuditLog, Job
 from ..rag.vectorstore import get_vector_store
 from ..redis_client import get_redis
-from ..schemas.automation import APIKeyCreate, APIKeyCreated, APIKeyOut, AuditLogOut, JobOut
+from ..schemas.automation import (
+    APIKeyCreate,
+    APIKeyCreated,
+    APIKeyOut,
+    AuditLogOut,
+    JobOut,
+    JobReplayRequest,
+)
 from ..schemas.common import Page, PageParams, page_params
 from ..security import generate_api_key
-from ..services import audit
+from ..services import audit, jobs
 
 keys_router = APIRouter(prefix="/api-keys", tags=["platform"])
 audit_router = APIRouter(prefix="/audit-logs", tags=["platform"])
@@ -195,6 +202,60 @@ async def list_jobs(
 async def get_job(job_id: uuid.UUID, repo: RepoDep) -> Job:
     """Returns status, progress percentage, and error messages for a background job."""
     return await repo.get(Job, job_id)
+
+
+@jobs_router.post(
+    "/{job_id}/replay",
+    response_model=JobOut,
+    status_code=status.HTTP_202_ACCEPTED,
+    dependencies=[Depends(require("job:replay"))],
+    summary="Request a new attempt for a failed content transformation",
+)
+async def replay_job(
+    job_id: uuid.UUID,
+    body: JobReplayRequest,
+    repo: RepoDep,
+    session: SessionDep,
+    principal: PrincipalDep,
+    request: Request,
+) -> Job:
+    if principal.user is None:
+        raise Forbidden("Job replay requires a signed-in administrator")
+    original = await repo.get(Job, job_id)
+    if original.is_deleted:
+        raise NotFound("Job not found")
+    if original.status != "failed" or original.kind != "transform_content" or original.callback_url:
+        raise Conflict("Only failed content transformations without callbacks can be replayed")
+    document_ids = original.payload.get("document_ids")
+    output_type = original.payload.get("output_type")
+    instructions = original.payload.get("instructions", "")
+    if not isinstance(document_ids, list) or not document_ids or not isinstance(output_type, str):
+        raise Conflict("Original job has no replayable input")
+    if not all(isinstance(item, str) for item in document_ids) or not isinstance(instructions, str):
+        raise Conflict("Original job has no replayable input")
+
+    replay = await jobs.enqueue(
+        session,
+        repo.organization_id,
+        original.kind,
+        idempotency_key=f"operator-replay:{original.id}",
+        resource_type=original.resource_type,
+        resource_id=original.resource_id,
+        max_attempts=1,
+        document_ids=document_ids,
+        output_type=output_type,
+        instructions=instructions,
+    )
+    await audit.record(
+        session,
+        principal,
+        "job.replay_requested",
+        "job",
+        str(original.id),
+        request=request,
+        details={"replay_job_id": str(replay.id), "reason": body.reason},
+    )
+    return replay
 
 
 # -----------------------------------------------------------------------------
