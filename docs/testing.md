@@ -106,6 +106,12 @@ installs the constrained Python package on macOS and Windows and runs the authen
 ingestion, and learner portal tests with SQLite and mock services. Linux runs the full API
 suite and the service-backed integration checks above.
 
+The release-gates workflow builds the Python wheel and source distribution, creates a
+versioned repository archive with SHA-256 checksums, and publishes a reviewable SPDX JSON
+SBOM as a short-lived CI artifact. The normal Docker job builds and smoke-tests AMD64;
+the release gate uses QEMU to compile the API, worker, and web images for Linux ARM64.
+Tagging `v*` reruns the same gates without publishing an image or deploying a service.
+
 ## Adding a test
 
 Backend fixtures live in `tests/conftest.py`: `client` (authenticated HTTP client),
