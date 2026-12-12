@@ -211,4 +211,5 @@ class JobOut(ORMModel):
     result: dict[str, Any]
     started_at: datetime | None
     finished_at: datetime | None
+    retry_after: datetime | None
     created_at: datetime
