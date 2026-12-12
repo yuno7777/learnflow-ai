@@ -103,9 +103,11 @@ this to a Helm chart).
 | `chromadb` | Vertical | Single node; move to a hosted vector store to scale out |
 | `n8n` | Vertical | Queue mode with workers is possible but not configured here |
 
-The upload volume is the real blocker on horizontal scale. Moving file storage to
-S3-compatible object storage removes it and is a contained change — the storage path is a
-single field on `documents`.
+Set `UPLOAD_BACKEND=s3` with a private bucket to remove the shared upload volume
+requirement. API and workers resolve the explicit `s3://bucket/key` stored on each
+document, while existing filesystem paths remain readable during migration. Move and
+verify every object before switching the writers. Restrict runtime credentials to the
+configured prefix and keep bucket public access disabled.
 
 ## Monitoring
 
