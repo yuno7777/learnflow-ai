@@ -33,7 +33,11 @@ def corpus() -> tuple[list[VectorRecord], dict[str, list[float]]]:
         probes[topic] = anchor
         for index in range(CHUNKS_PER_TOPIC):
             embedding = anchor.copy()
-            embedding[(dimension + 1) % len(TOPICS)] = 0.1 + index / CHUNKS_PER_TOPIC
+            # Keep the expected top K well separated from the rest of the corpus. Chroma's
+            # approximate HNSW search can otherwise omit a near-tied neighbour nondeterministically,
+            # which measures index recall noise instead of migration parity.
+            offset = 0.01 * (index + 1) if index < TOP_K else 2 + index / CHUNKS_PER_TOPIC
+            embedding[(dimension + 1) % len(TOPICS)] = offset
             records.append(
                 VectorRecord(
                     f"{topic}:{index}",

@@ -245,6 +245,7 @@ def _mark_running(job: Job) -> None:
     job.attempts += 1
     job.started_at = datetime.now(UTC)
     job.progress = 0.0
+    job.retry_after = None
 
 
 async def start(
@@ -281,6 +282,7 @@ async def claim_arq(
             progress=0.0,
             arq_lease_expires_at=expiry,
             arq_reconcile_after=None,
+            retry_after=None,
             finished_at=None,
         )
         .returning(Job)
@@ -354,13 +356,24 @@ async def finish(session: AsyncSession, job: Job, *, result: dict[str, Any] | No
     job.result = result or {}
     job.finished_at = datetime.now(UTC)
     job.arq_lease_expires_at = None
+    job.retry_after = None
     await session.flush()
 
 
 async def fail(session: AsyncSession, job: Job, error: str, *, retryable: bool = True) -> None:
     """Persist a failure, retrying only when the active executor will redeliver it."""
-    job.status = "retrying" if retryable and job.attempts < job.max_attempts else "failed"
+    should_retry = retryable and job.attempts < job.max_attempts
+    job.status = "retrying" if should_retry else "failed"
     job.error = error[:2000]
     job.finished_at = datetime.now(UTC)
     job.arq_lease_expires_at = None
+    if should_retry:
+        exponent = max(0, job.attempts - 1)
+        delay = min(
+            settings.job_retry_base_seconds * (2**exponent),
+            settings.job_retry_max_seconds,
+        )
+        job.retry_after = datetime.now(UTC) + timedelta(seconds=delay)
+    else:
+        job.retry_after = None
     await session.flush()

@@ -106,6 +106,7 @@ class Job(TenantEntity):
     arq_reconcile_after: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), index=True
     )
+    retry_after: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
     kind: Mapped[str] = mapped_column(String(60), nullable=False, index=True)
     status: Mapped[str] = mapped_column(String(24), default="queued", nullable=False, index=True)
     progress: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)

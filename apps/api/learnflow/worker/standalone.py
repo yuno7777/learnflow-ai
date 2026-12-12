@@ -41,7 +41,6 @@ from . import tasks
 log = get_logger("worker")
 
 POLL_SECONDS = 1.0  # Polling frequency interval
-RETRY_BACKOFF_SECONDS = 15  # Minimum wait time before picking up a retrying job
 CLAIM_TIMEOUT_SECONDS = 900
 CLAIM_SWEEP_SECONDS = 30
 EXPIRED_CLAIM_ERROR = "Worker claim expired. Review possible partial effects before replaying."
@@ -63,13 +62,14 @@ _stopping = asyncio.Event()
 async def _claim() -> tuple[str, str, str, dict[str, Any]] | None:
     """Claims the oldest runnable job from the database using row-level locking."""
     async with session_scope() as session:
-        retry_cutoff = datetime.now(UTC) - timedelta(seconds=RETRY_BACKOFF_SECONDS)
+        now = datetime.now(UTC)
         statement = (
             select(Job)
             .where(
                 or_(
                     Job.status == "queued",
-                    (Job.status == "retrying") & (Job.updated_at < retry_cutoff),
+                    (Job.status == "retrying")
+                    & (or_(Job.retry_after.is_(None), Job.retry_after <= now)),
                 ),
                 Job.attempts < Job.max_attempts,
                 Job.is_deleted.is_(False),
@@ -86,7 +86,8 @@ async def _claim() -> tuple[str, str, str, dict[str, Any]] | None:
 
         # Mark running immediately to prevent subsequent polls from picking up this row
         job.status = "running"
-        job.started_at = datetime.now(UTC)
+        job.started_at = now
+        job.retry_after = None
         return str(job.id), str(job.organization_id), job.kind, dict(job.payload or {})
 
 

@@ -152,3 +152,27 @@ async def test_database_worker_exception_remains_retryable(client, org_a, sessio
     assert job.status == "retrying"
     assert job.attempts == 1
     assert job.error == "RuntimeError: transient failure"
+    assert job.retry_after is not None
+
+
+async def test_database_retry_backoff_is_bounded(client, org_a, session, monkeypatch):
+    tenant = uuid.UUID(org_a["organization_id"])
+    monkeypatch.setattr(jobs.settings, "job_retry_base_seconds", 10)
+    monkeypatch.setattr(jobs.settings, "job_retry_max_seconds", 25)
+    job = Job(
+        organization_id=tenant,
+        kind="example",
+        status="running",
+        idempotency_key="bounded-backoff",
+        attempts=4,
+        max_attempts=5,
+    )
+    session.add(job)
+    await session.flush()
+
+    before = jobs.datetime.now(jobs.UTC)
+    await jobs.fail(session, job, "temporary", retryable=True)
+
+    assert job.status == "retrying"
+    assert job.retry_after is not None
+    assert 24 <= (job.retry_after - before).total_seconds() <= 26

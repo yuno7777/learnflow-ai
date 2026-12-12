@@ -79,6 +79,8 @@ class Settings(BaseSettings):
     # Use committed job rows for all ARQ publishes and skip Redis inside the request.
     arq_defer_dispatch: bool = False
     arq_durable_claims: bool = False
+    job_retry_base_seconds: int = Field(default=15, ge=1, le=3600)
+    job_retry_max_seconds: int = Field(default=300, ge=1, le=86400)
 
     # 4. ChromaDB Vector Store:
     #    Consumed by: `learnflow/rag/vectorstore.py` to connect to Chroma's HTTP server.
