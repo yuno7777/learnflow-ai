@@ -72,7 +72,12 @@ async def close_arq() -> None:
 async def _publish(arq: ArqRedis, job: Job) -> bool:
     redis_id = f"job:{job.id}"
     delivery = await arq.enqueue_job(
-        job.kind, str(job.id), str(job.organization_id), _job_id=redis_id, **job.payload
+        job.kind,
+        str(job.id),
+        str(job.organization_id),
+        _job_id=redis_id,
+        _queue_name=settings.arq_queue_name,
+        **job.payload,
     )
     # ARQ returns None if this ID is already queued or has a retained result.
     job.arq_job_id = redis_id
@@ -129,7 +134,7 @@ async def recover_lost_arq_deliveries(session: AsyncSession, arq: ArqRedis) -> i
     for job in candidates:
         if job.arq_job_id is None:
             continue
-        status = await RedisJob(job.arq_job_id, arq).status()
+        status = await RedisJob(job.arq_job_id, arq, _queue_name=settings.arq_queue_name).status()
         job.arq_reconcile_after = datetime.now(UTC) + ARQ_RECONCILE_INTERVAL
         if status == JobStatus.not_found and await _publish(arq, job):
             republished += 1

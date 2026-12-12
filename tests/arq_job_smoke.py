@@ -96,11 +96,15 @@ async def verify_job(*, simulate_outage: bool = False, lose_delivery: bool = Fal
 
     if lose_delivery:
         redis = await jobs.get_arq()
-        redis_job = RedisJob(redis_id, redis)
+        queue = settings.arq_queue_name
+        redis_job = RedisJob(redis_id, redis, _queue_name=queue)
         assert await redis_job.status() == JobStatus.queued
+        assert await RedisJob(redis_id, redis, _queue_name=default_queue_name).status() == (
+            JobStatus.not_found
+        )
         async with redis.pipeline(transaction=True) as transaction:
             transaction.delete(job_key_prefix + redis_id)
-            transaction.zrem(default_queue_name, redis_id)
+            transaction.zrem(queue, redis_id)
             assert await transaction.execute() == [1, 1]
         assert await redis_job.status() == JobStatus.not_found
         async with session_scope() as session:
@@ -115,6 +119,7 @@ async def verify_job(*, simulate_outage: bool = False, lose_delivery: bool = Fal
     worker = Worker(
         functions=[transform_content],
         redis_settings=WorkerSettings.redis_settings,
+        queue_name=settings.arq_queue_name,
         burst=True,
         handle_signals=False,
     )
@@ -147,7 +152,10 @@ async def main() -> None:
             await verify_job()
         with patch.object(settings, "arq_defer_dispatch", True):
             await verify_job()
-            with patch.object(settings, "arq_durable_claims", True):
+            with (
+                patch.object(settings, "arq_durable_claims", True),
+                patch.object(settings, "arq_queue_name", "arq:queue:ci-isolated"),
+            ):
                 await verify_job(lose_delivery=True)
             await verify_concurrent_enqueue()
     finally:

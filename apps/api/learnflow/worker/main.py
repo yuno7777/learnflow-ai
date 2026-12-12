@@ -26,6 +26,7 @@ from __future__ import annotations
 
 from arq import cron
 from arq.connections import RedisSettings
+from arq.constants import default_queue_name
 from sqlalchemy import select
 
 from ..config import settings
@@ -166,10 +167,18 @@ async def shutdown(ctx: dict) -> None:
     log.info("worker_shutdown")
 
 
+def cron_name(function_name: str) -> str | None:
+    """Scope ARQ's Redis-wide scheduled job IDs to the worker queue."""
+    if settings.arq_queue_name == default_queue_name:
+        return None
+    return f"cron:{settings.arq_queue_name}:{function_name}"
+
+
 class WorkerSettings:
     """ARQ Worker configuration class."""
 
     redis_settings = RedisSettings.from_dsn(settings.redis_url)
+    queue_name = settings.arq_queue_name
 
     # Registered background tasks
     functions = [
@@ -184,13 +193,32 @@ class WorkerSettings:
 
     # Registered recurring cron schedules
     cron_jobs = [
-        cron(recover_arq_dispatch, second={0, 15, 30, 45}, timeout=10),
-        cron(expire_arq_execution_claims, second=5, timeout=10),
-        cron(reconcile_arq_deliveries, second={10, 25, 40, 55}, timeout=10),
         cron(
-            sync_n8n_executions, minute={0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55}
+            recover_arq_dispatch,
+            name=cron_name("recover_arq_dispatch"),
+            second={0, 15, 30, 45},
+            timeout=10,
+        ),
+        cron(
+            expire_arq_execution_claims,
+            name=cron_name("expire_arq_execution_claims"),
+            second=5,
+            timeout=10,
+        ),
+        cron(
+            reconcile_arq_deliveries,
+            name=cron_name("reconcile_arq_deliveries"),
+            second={10, 25, 40, 55},
+            timeout=10,
+        ),
+        cron(
+            sync_n8n_executions,
+            name=cron_name("sync_n8n_executions"),
+            minute={0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55},
         ),  # Every 5 min
-        cron(scan_inactive_learners, hour={7}, minute={0}),  # Daily 07:00 UTC
+        cron(
+            scan_inactive_learners, name=cron_name("scan_inactive_learners"), hour={7}, minute={0}
+        ),  # Daily 07:00 UTC
     ]
 
     on_startup = startup
