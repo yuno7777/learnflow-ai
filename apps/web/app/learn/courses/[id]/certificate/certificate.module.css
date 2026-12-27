@@ -1,0 +1,15 @@
+@media print {
+  body:has(.sheet) {
+    background: white;
+    color-scheme: light;
+  }
+
+  body:has(.sheet) header,
+  body:has(.sheet) [data-sonner-toaster] {
+    display: none;
+  }
+
+  .sheet {
+    break-inside: avoid;
+  }
+}

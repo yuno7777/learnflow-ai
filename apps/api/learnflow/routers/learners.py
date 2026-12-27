@@ -26,13 +26,25 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, Depends, Query, Request, status
+from fastapi import APIRouter, Depends, Query, Request, Response, status
+from pydantic import BaseModel
 from sqlalchemy import select
 
 from ..automation import events
 from ..deps import PrincipalDep, RepoDep, SessionDep, require, scoped_learner_id
 from ..errors import Conflict, NotFound, ValidationFailed
-from ..models import Course, Enrollment, Learner, Lesson, Module, OrganizationMember, Role, User
+from ..models import (
+    Course,
+    CourseStatus,
+    Enrollment,
+    Learner,
+    Lesson,
+    Module,
+    Organization,
+    OrganizationMember,
+    Role,
+    User,
+)
 from ..schemas.common import Page, PageParams, page_params
 from ..schemas.learning import EnrollRequest, ProgressUpdate
 from ..schemas.tenancy import (
@@ -48,6 +60,66 @@ from ..security import hash_password
 from ..services import audit
 
 router = APIRouter(prefix="/learners", tags=["learners"])
+
+
+class CompletionCertificate(BaseModel):
+    certificate_id: uuid.UUID
+    learner_name: str
+    organization_name: str
+    course_title: str
+    lesson_count: int
+    completed_at: datetime
+
+
+@router.get("/{learner_id}/certificates/{course_id}", summary="Verify current course completion")
+async def certificate(
+    learner_id: uuid.UUID,
+    course_id: uuid.UUID,
+    repo: RepoDep,
+    session: SessionDep,
+    principal: PrincipalDep,
+    response: Response,
+) -> CompletionCertificate:
+    """The enrollment is the live record. Reopened or changed courses must qualify again."""
+    scoped_learner_id(principal, learner_id)
+    tenant = repo.organization_id
+    rows = (
+        await session.execute(
+            select(Enrollment, Learner.full_name, Organization.name, Course.title, Lesson.id)
+            .join(Learner, Learner.id == Enrollment.learner_id)
+            .join(Organization, Organization.id == Enrollment.organization_id)
+            .join(Course, Course.id == Enrollment.course_id)
+            .join(Module, Module.course_id == Course.id)
+            .join(Lesson, Lesson.module_id == Module.id)
+            .where(
+                Enrollment.organization_id == tenant,
+                Learner.organization_id == tenant,
+                Course.organization_id == tenant,
+                Module.organization_id == tenant,
+                Lesson.organization_id == tenant,
+                Learner.id == learner_id,
+                Course.id == course_id,
+                Course.status == CourseStatus.published,
+                Enrollment.status == "completed",
+                Enrollment.progress == 1,
+            )
+        )
+    ).all()
+    if not rows:
+        raise NotFound("Certificate unavailable")
+    enrollment, name, issuer, title, _ = rows[0]
+    lessons = {str(row[4]) for row in rows}
+    if enrollment.completed_at is None or lessons != set(enrollment.completed_lesson_ids):
+        raise NotFound("Certificate unavailable")
+    response.headers["Cache-Control"] = "private, no-store"
+    return CompletionCertificate(
+        certificate_id=enrollment.id,
+        learner_name=name,
+        organization_name=issuer,
+        course_title=title,
+        lesson_count=len(lessons),
+        completed_at=enrollment.completed_at,
+    )
 
 
 async def _enrollments(session, repo, learner: Learner) -> list[EnrollmentOut]:

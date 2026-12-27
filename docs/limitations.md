@@ -51,14 +51,15 @@ implemented and tested; everything below is not.
 
 - **The workflow builder is templates, not a canvas.** Seven templates map onto the exported
   n8n workflows. Deliberate — replicating the n8n editor was explicitly out of scope.
-- **The learner portal is deliberately small.** It covers my courses, a lesson reader with
-  progress, sitting an assessment and reading the feedback. There is no certificate download,
-  no discussion, no notifications and no mobile app.
-- **No certificates, SCORM/xAPI, or LTI integration.**
+- **Learning paths** rank up to three next actions using enrolled courses and the first 100
+  eligible assessments. They do not enforce prerequisites.
+- **Completion certificates** can be printed or saved as PDF. They reflect current lesson
+  completion. A saved copy cannot be revoked and is not a signed credential.
+- **No discussion, native mobile app, SCORM/xAPI, or LTI integration.**
 - **Content transformation returns job results via the jobs API**, without a dedicated UI to
   browse generated flashcards and FAQs.
-- **Analytics filters are partial.** Date range and metric filters are wired; workspace,
-  course and model filters exist on the API but are not all exposed in the UI.
+- **Analytics filters** scope learning progress by course and learner workspace. The
+  activity chart covers the entire organization. The selectors list up to 100 entries each.
 - **English-oriented.** Language detection is a stopword vote; there is no UI localisation.
 
 ## Testing

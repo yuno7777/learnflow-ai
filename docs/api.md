@@ -173,6 +173,8 @@ A principal with the `learner` role is restricted server-side, not by hiding UI:
 | `GET /learners` | Exactly one row — themselves |
 | `GET /learners/{id}` | 404 for anyone else, identical to a nonexistent id |
 | `POST /learners/{id}/progress` | Their own enrolment only |
+| `GET /learners/{id}/certificates/{course_id}` | Current completion of every lesson in a published course. Returns 404 if ineligible. |
+| `GET /assessments?learning_path=true` | Published assessments for the signed-in learner, with their latest attempt status, score and review topic where available |
 | `GET /courses` | Published courses they are enrolled in |
 | `GET /assessments` | Published assessments only |
 | `GET /assessments/{id}?include_answers=true` | 403 |
@@ -269,7 +271,7 @@ curl -X POST localhost:8000/api/v1/webhooks/n8n/callback \
 
 | Method | Path | Notes |
 |---|---|---|
-| GET | `/analytics/overview` | The fourteen headline metrics; `?exclude_demo=true` drops seeded rows |
+| GET | `/analytics/overview` | Course and learner workspace filters scope learning metrics. Inactive learners have unfinished coursework and no activity for 14 days. Operational metrics remain organization-wide. |
 | GET | `/analytics/timeseries` | `?metric=ai_requests\|cost\|tokens\|executions\|submissions&days=30` |
 | GET | `/analytics/usage` | Cost by model and by operation, plus a daily series. `includes_demo_data` and `demo_requests` report how much of it is seeded; `?exclude_demo=true` removes it |
 | GET | `/analytics/workflows` | Per-workflow success rate and average duration |
