@@ -31,11 +31,13 @@ import uuid
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, Query, Request, status
+from sqlalchemy import and_, func, select
 
 from ..deps import PrincipalDep, RepoDep, SessionDep, require, scoped_learner_id
 from ..errors import Conflict, Forbidden, NotFound, ValidationFailed
 from ..models import (
     Assessment,
+    Enrollment,
     Evaluation,
     EvaluationStatus,
     KnowledgeBase,
@@ -47,9 +49,11 @@ from ..schemas.common import Page, PageParams, page_params
 from ..schemas.learning import (
     AssessmentDetail,
     AssessmentGenerateRequest,
+    AssessmentListItem,
     AssessmentOut,
     EvaluationOut,
     EvaluationReview,
+    PathAttempt,
     QuestionOut,
     SubmissionCreate,
     SubmissionDetail,
@@ -79,22 +83,108 @@ def _serialize_question(question: Question, *, include_answers: bool) -> Questio
 # -----------------------------------------------------------------------------
 
 
-@router.get("", response_model=Page[AssessmentOut], summary="List assessments")
+async def _attach_attempts(
+    repo: RepoDep, learner_id: uuid.UUID, items: list[AssessmentListItem]
+) -> None:
+    """Read only the newest attempt per assessment in one tenant-scoped query."""
+    quizzes = {item.id: item for item in items}
+    for item in items:
+        item.latest_attempt = None
+    ranked = (
+        select(
+            Submission.id,
+            Submission.assessment_id,
+            func.row_number()
+            .over(
+                partition_by=Submission.assessment_id,
+                order_by=(
+                    Submission.submitted_at.desc(),
+                    Submission.created_at.desc(),
+                    Submission.id.desc(),
+                ),
+            )
+            .label("rank"),
+        )
+        .where(
+            Submission.organization_id == repo.organization_id,
+            Submission.learner_id == learner_id,
+            Submission.assessment_id.in_(quizzes.keys()),
+        )
+        .subquery()
+    )
+    query = (
+        select(
+            ranked.c.assessment_id,
+            Evaluation.status,
+            Evaluation.requires_human_review,
+            Evaluation.score,
+            Evaluation.max_score,
+            Evaluation.missing_concepts,
+        )
+        .outerjoin(
+            Evaluation,
+            and_(
+                Evaluation.submission_id == ranked.c.id,
+                Evaluation.organization_id == repo.organization_id,
+            ),
+        )
+        .where(ranked.c.rank == 1)
+    )
+    for quiz_id, state, review, score, maximum, concepts in await repo.session.execute(query):
+        quiz = quizzes[quiz_id]
+        if state in {EvaluationStatus.failed, EvaluationStatus.rejected}:
+            quiz.latest_attempt = PathAttempt(status="unavailable", percent=None, topic=None)
+        elif (
+            review
+            or state not in {EvaluationStatus.approved, EvaluationStatus.ai_completed}
+            or score is None
+            or not maximum
+        ):
+            quiz.latest_attempt = PathAttempt(status="pending", percent=None, topic=None)
+        else:
+            percent = 100 * score / maximum
+            passed = percent >= quiz.passing_score
+            topic = next((s.strip() for s in concepts if isinstance(s, str) and s.strip()), None)
+            quiz.latest_attempt = PathAttempt(
+                status="passed" if passed else "retry",
+                percent=round(percent, 2),
+                topic=None if passed else topic,
+            )
+
+
+@router.get(
+    "",
+    response_model=Page[AssessmentListItem],
+    response_model_exclude_unset=True,
+    summary="List assessments",
+)
 async def list_assessments(
     repo: RepoDep,
     principal: PrincipalDep,
     params: PageParams = Depends(page_params),
     course_id: uuid.UUID | None = Query(None),
-) -> Page[AssessmentOut]:
+    learning_path: bool = False,
+) -> Page[AssessmentListItem]:
     """Lists assessments, filtering unpublished items for student accounts."""
     where = [Assessment.course_id == course_id] if course_id else []
     if principal.is_learner:
         where.append(Assessment.is_published.is_(True))
+    learner_id = scoped_learner_id(principal, None) if learning_path else None
+    if learning_path and learner_id is None:
+        raise Forbidden("Learning paths require a learner login")
+    if learner_id:
+        enrolled = select(Enrollment.course_id).where(
+            Enrollment.organization_id == repo.organization_id, Enrollment.learner_id == learner_id
+        )
+        where.append(Assessment.course_id.is_(None) | Assessment.course_id.in_(enrolled))
     items, total = await repo.list(
         Assessment, where=where, sort=params.sort, limit=params.limit, offset=params.offset
     )
+    results = [AssessmentListItem.model_validate(i) for i in items]
+    if learner_id and results:
+        await _attach_attempts(repo, learner_id, results)
     return Page(
-        items=[AssessmentOut.model_validate(i) for i in items],
+        items=results,
         total=total,
         limit=params.limit,
         offset=params.offset,

@@ -14,9 +14,10 @@ import {
 } from "@/components/ui";
 import { api } from "@/lib/api";
 import { relativeTime } from "@/lib/format";
-import type { Assessment, LearnerDetail, Me, Page } from "@/lib/types";
+import type { LearnerDetail, Me, Page } from "@/lib/types";
 
 import { CourseLibrary } from "./course-library";
+import { assessmentLabel, type PathAssessment } from "./learning-path";
 
 export default function MyLearningPage() {
   const me = useQuery({ queryKey: ["me"], queryFn: () => api.get<Me>("/api/v1/auth/me") });
@@ -30,8 +31,9 @@ export default function MyLearningPage() {
 
   // The API already restricts these to published assessments for a learner principal.
   const assessments = useQuery({
-    queryKey: ["assessments", "mine"],
-    queryFn: () => api.get<Page<Assessment>>("/api/v1/assessments", { limit: 50 }),
+    queryKey: ["assessments", "mine", learnerId, "path"],
+    enabled: Boolean(learnerId),
+    queryFn: () => api.get<Page<PathAssessment>>("/api/v1/assessments", { limit: 100, learning_path: true }),
   });
 
   if (me.data && !learnerId) {
@@ -75,7 +77,7 @@ export default function MyLearningPage() {
           description="When someone enrols you, it will appear here."
         />
       ) : (
-        <CourseLibrary key={learnerId} courses={enrollments} />
+        <CourseLibrary key={learnerId} courses={enrollments} quizzes={myAssessments} />
       )}
 
       <Card className="mt-6">
@@ -109,14 +111,15 @@ export default function MyLearningPage() {
                       {assessment.title}
                     </Link>
                     <p className="text-2xs text-muted-foreground">
-                      Pass mark {assessment.passing_score}% · {assessment.difficulty}
+                      Pass mark {assessment.passing_score}% · <span>{assessmentLabel(assessment)}</span>
                     </p>
                   </div>
                   <Link
-                    href={`/learn/assessments/${assessment.id}`}
+                    href={assessment.latest_attempt && assessment.latest_attempt.status !== "retry"
+                      ? "/learn/results" : `/learn/assessments/${assessment.id}`}
                     className="shrink-0 rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary/90"
                   >
-                    Start
+                    {!assessment.latest_attempt ? "Start" : assessment.latest_attempt.status === "retry" ? "Retry" : "Results"}
                   </Link>
                 </li>
               ))}
