@@ -58,9 +58,26 @@ def api_server(env: dict[str, str], log_path: Path):
                     server.wait(timeout=5)
 
 
+@contextmanager
+def smoke_directory():
+    directory = TemporaryDirectory(prefix="learnflow-native-")
+    try:
+        yield Path(directory.name).resolve()
+    finally:
+        # On Windows the venv launcher can exit just before Uvicorn releases Chroma's files.
+        deadline = time.monotonic() + 2
+        while True:
+            try:
+                directory.cleanup()
+                break
+            except PermissionError as exc:
+                if getattr(exc, "winerror", None) != 32 or time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.05)
+
+
 def main() -> None:
-    with TemporaryDirectory(prefix="learnflow-native-") as directory:
-        root = Path(directory).resolve()
+    with smoke_directory() as root:
         env = {
             **os.environ,
             "PYTHONUTF8": "1",
@@ -74,6 +91,7 @@ def main() -> None:
             "CHROMA_PERSIST_DIR": str(root / "chroma"),
             "ARQ_DEFER_DISPATCH": "false",
             "ARQ_DURABLE_CLAIMS": "false",
+            "UPLOAD_BACKEND": "filesystem",
             "UPLOAD_DIR": str(root / "uploads"),
             "LLM_PROVIDER": "mock",
             "EMBEDDING_PROVIDER": "mock",
@@ -107,6 +125,8 @@ def main() -> None:
             courses = http.get("/api/v1/courses").raise_for_status().json()
             assert courses["total"] == 1
             course_id = courses["items"][0]["id"]
+            profile = http.get(f"/api/v1/learners/{learner['learner_id']}").raise_for_status().json()
+            assert 0 < profile["enrollments"][0]["progress"] < 1, "Demo needs a resumable course"
             course = http.get(f"/api/v1/courses/{course_id}").raise_for_status().json()
             lesson_id = course["modules"][0]["lessons"][0]["id"]
             progress_url = f"/api/v1/learners/{learner['learner_id']}/progress"

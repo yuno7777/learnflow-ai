@@ -8,10 +8,9 @@ implemented and tested; everything below is not.
 - **Single-node datastores.** Postgres, Redis and Chroma each run as one instance with a
   volume. No replication, no failover, no backup automation. Production means managed
   Postgres, Redis with persistence and failover, and a hosted vector store.
-- **Uploads on a shared volume.** The API writes, the worker reads. In Kubernetes that
-  requires `ReadWriteMany`, which many default StorageClasses do not offer. Object storage
-  (S3-compatible) is the right answer; the storage path is already a single field on
-  `documents`, so the change is contained.
+- **Original file storage.** Filesystem deployments need a shared volume for the API and
+  workers. [S3-compatible storage and migration](environment.md) are available. Operators
+  still need to manage retention, scanning, quotas and cleanup of retained copies.
 - **Rate limiting is a fixed window** in Redis, not a sliding window or token bucket, so a
   burst can straddle the boundary. Marked in the code with a `ponytail:` comment.
 - **No distributed tracing.** Structured logs carry a request id, and every LLM call and audit
@@ -27,9 +26,9 @@ implemented and tested; everything below is not.
 - **No semantic caching.** Identical questions re-embed and re-answer.
 - **No reranker.** Hybrid fusion is reciprocal rank fusion over dense and keyword hits; a
   cross-encoder reranker would measurably improve precision at top_k.
-- **No evaluation harness for the RAG itself.** There is no golden question set measuring
-  retrieval precision or answer faithfulness over time — the tests prove citations exist and
-  refusal works, not that answers are good.
+- **Limited retrieval evaluation.** The [offline benchmark](testing.md) checks citation
+  ranking and refusals on a small policy corpus with mock embeddings. Answer faithfulness
+  and retrieval quality on real tenant data still need separate evaluation.
 - **Tool calling needs a provider that supports it.** The mock provider does not emit tool
   calls, so the learner assistant grounds via a forced first knowledge-base search and then
   answers; with OpenAI it uses the full tool loop.

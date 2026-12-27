@@ -30,6 +30,7 @@ def configure_settings(tmp_path_factory: pytest.TempPathFactory) -> None:
     settings.embedding_model = "mock-embed"
     settings.jwt_secret = "test-secret-value-long-enough-for-hs256-abc"
     settings.webhook_signing_secret = "test-webhook-secret"
+    settings.upload_backend = "filesystem"
     settings.upload_dir = str(tmp_path_factory.mktemp("uploads"))
     settings.rate_limit_per_minute = 100000
 
@@ -67,6 +68,8 @@ def vector_store() -> AsyncIterator[InMemoryVectorStore]:
 @pytest.fixture
 def queued_jobs(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
     """Capture enqueue calls instead of talking to Redis; tests run the task themselves."""
+    monkeypatch.setattr(settings, "job_queue", "arq")
+    monkeypatch.setattr(settings, "arq_defer_dispatch", False)
     captured: list[dict[str, Any]] = []
 
     class _FakeArq:

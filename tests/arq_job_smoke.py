@@ -1,10 +1,12 @@
 """Exercise a production job handler with CI-only Postgres and Redis services."""
 
 import asyncio
+import signal
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -36,6 +38,16 @@ from learnflow.worker.main import (
     recover_arq_dispatch,
 )
 from learnflow.worker.tasks import ingest_document, transform_content
+
+
+async def close_worker(worker: Worker) -> None:
+    if hasattr(signal, "SIGUSR1"):
+        await worker.close()
+        return
+    # ARQ uses SIGUSR1 as an internal shutdown marker with signal handlers disabled.
+    # Windows has no SIGUSR1. Substitute a valid marker only inside ARQ's close call.
+    with patch("arq.worker.signal", SimpleNamespace(SIGUSR1=signal.SIGTERM)):
+        await worker.close()
 
 
 async def verify_job(*, simulate_outage: bool = False, lose_delivery: bool = False) -> None:
@@ -126,7 +138,7 @@ async def verify_job(*, simulate_outage: bool = False, lose_delivery: bool = Fal
     try:
         assert await asyncio.wait_for(worker.run_check(), timeout=30) == 1
     finally:
-        await worker.close()
+        await close_worker(worker)
 
     async with session_scope() as session:
         completed = await session.get(Job, job_id)
@@ -231,7 +243,7 @@ async def verify_ingestion_rollback() -> None:
         else:
             raise AssertionError("Expected the indexing constraint to fail")
         finally:
-            await worker.close()
+            await close_worker(worker)
 
     async with session_scope() as session:
         prior_chunk = await session.get(DocumentChunk, previous.id)

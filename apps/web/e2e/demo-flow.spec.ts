@@ -25,8 +25,8 @@ test.beforeEach(async ({ page }) => {
 
 test("dashboard shows real seeded metrics", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
-  const learners = page.getByText("Learners", { exact: true }).locator("..");
-  await expect(learners).not.toContainText("—");
+  const learners = page.getByRole("main").getByText("Learners", { exact: true }).locator("..");
+  await expect(learners.getByText(/^[1-9][\d,]*$/)).toBeVisible();
 });
 
 test("knowledge base answers are cited", async ({ page }) => {

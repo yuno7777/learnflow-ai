@@ -2,7 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useSearchParams } from "next/navigation";
 import * as React from "react";
 import { toast } from "sonner";
 
@@ -20,9 +20,23 @@ import { ApiError, api } from "@/lib/api";
 import type { CourseDetail, Enrollment, LearnerDetail, Lesson, Me } from "@/lib/types";
 
 export default function LessonReaderPage() {
+  return (
+    <React.Suspense fallback={<Skeleton className="h-40" />}>
+      <LessonReader />
+    </React.Suspense>
+  );
+}
+
+function LessonReader() {
   const { id } = useParams<{ id: string }>();
+  const lessonId = useSearchParams().get("lesson");
+  return <CourseReader key={`${id}:${lessonId}`} id={id} lessonId={lessonId} />;
+}
+
+function CourseReader({ id, lessonId }: { id: string; lessonId: string | null }) {
   const queryClient = useQueryClient();
-  const [openLesson, setOpenLesson] = React.useState<string | null>(null);
+  const [openLesson, setOpenLesson] = React.useState(lessonId);
+  const target = React.useRef<HTMLButtonElement>(null);
 
   const me = useQuery({ queryKey: ["me"], queryFn: () => api.get<Me>("/api/v1/auth/me") });
   const learnerId = me.data?.learner_id;
@@ -38,6 +52,13 @@ export default function LessonReaderPage() {
   });
 
   const enrollment = learner.data?.enrollments.find((e) => e.course_id === id);
+  const ready = Boolean(course.data);
+  React.useEffect(() => {
+    if (ready && target.current) {
+      target.current.focus({ preventScroll: true });
+      target.current.scrollIntoView?.({ block: "center" });
+    }
+  }, [ready]);
 
   // completed_lesson_ids rides along on the enrolment the learner detail endpoint returns.
   const completed = React.useMemo(
@@ -126,6 +147,7 @@ export default function LessonReaderPage() {
                         />
                         <div className="min-w-0 flex-1">
                           <button
+                            ref={lesson.id === lessonId ? target : undefined}
                             className="text-left text-sm font-medium hover:text-primary"
                             onClick={() => setOpenLesson(open ? null : lesson.id)}
                             aria-expanded={open}

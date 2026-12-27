@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from uuid import UUID
 
+import pytest
 from sqlalchemy import select
 
 from learnflow.config import settings
@@ -99,3 +100,28 @@ async def test_rollback_verifies_and_retains_both_copies(client, org_a, session,
         )
     ).all()
     assert actions == [migrate_uploads.MIGRATION_ACTION, migrate_uploads.ROLLBACK_ACTION]
+
+
+async def test_invalid_size_never_writes_an_object(client, org_a, session, monkeypatch):
+    document = await _filesystem_document(client, org_a, session)
+    document.size_bytes += 1
+    fake = _use_fake_s3(monkeypatch)
+    result = await migrate_uploads.migrate_document(session, document)
+    assert result.status == "size_mismatch"
+    assert not fake.objects
+
+
+def test_partial_migration_reports_failure_after_printing_results(monkeypatch, capsys):
+    async def partial(*args, **kwargs):
+        return [
+            migrate_uploads.MigrationResult("one", "migrated", "first"),
+            migrate_uploads.MigrationResult("two", "missing_source", "second"),
+        ]
+
+    monkeypatch.setattr(migrate_uploads, "run", partial)
+    monkeypatch.setattr("sys.argv", ["migrate", "--tenant", str(UUID(int=1)), "--apply"])
+    with pytest.raises(SystemExit) as error:
+        migrate_uploads.main()
+    assert error.value.code == 1
+    report = capsys.readouterr().out
+    assert "migrated" in report and "missing_source" in report
