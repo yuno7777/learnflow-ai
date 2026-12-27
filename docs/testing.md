@@ -18,6 +18,26 @@ docker compose up -d && docker compose exec api python -m learnflow.seed
 cd apps/web && E2E_RUN=1 npx playwright test
 ```
 
+## Retrieval quality
+
+From `apps/api`, run `python -m pytest -q -s tests/test_retrieval_quality.py` in the
+API virtual environment. The regular backend suite also runs this check.
+
+The test uploads six overlapping policies to one knowledge base, indexes them through
+the ingestion worker and asks eight questions through `/api/v1/rag/query`. It fixes
+the retrieval depth at three and the similarity threshold at 0.25 for repeatability.
+
+* **Hit@1 and hit@3** measure the fraction of six answerable questions whose first
+  citation or first three citations include the expected document and evidence text.
+* **MRR@3** averages reciprocal evidence ranks, scoring missing evidence as zero.
+* **Clean refusal** measures the fraction of two unrelated questions refused with
+  empty citations and zero generated tokens in a populated knowledge base.
+
+All four scores must reach 1.0 on this small deterministic corpus. Extend `POLICIES`,
+`QUESTIONS` and `UNANSWERABLE` in the test when adding regression cases. The mock
+provider makes this an offline check of retrieval and refusal behavior. Evaluating
+answer faithfulness with live models requires a separate labeled benchmark.
+
 ## How the backend suite avoids infrastructure
 
 | Real dependency | In tests |
