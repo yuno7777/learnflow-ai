@@ -5,19 +5,18 @@ import Link from "next/link";
 import * as React from "react";
 
 import {
-  Badge,
   Card,
   CardContent,
   CardHeader,
-  CardTitle,
   EmptyState,
   ErrorState,
-  Progress,
   Skeleton,
 } from "@/components/ui";
 import { api } from "@/lib/api";
 import { relativeTime } from "@/lib/format";
 import type { Assessment, LearnerDetail, Me, Page } from "@/lib/types";
+
+import { CourseLibrary } from "./course-library";
 
 export default function MyLearningPage() {
   const me = useQuery({ queryKey: ["me"], queryFn: () => api.get<Me>("/api/v1/auth/me") });
@@ -53,7 +52,7 @@ export default function MyLearningPage() {
   return (
     <>
       <div className="mb-6">
-        <h1 className="text-xl font-semibold tracking-tight">
+        <h1 className="break-words text-2xl font-semibold tracking-tight">
           {learner.data ? `Welcome back, ${learner.data.full_name.split(" ")[0]}` : "My learning"}
         </h1>
         <p className="mt-1 text-xs text-muted-foreground">
@@ -76,41 +75,17 @@ export default function MyLearningPage() {
           description="When someone enrols you, it will appear here."
         />
       ) : (
-        <div className="space-y-3">
-          {enrollments.map((enrollment) => (
-            <Card key={enrollment.id}>
-              <CardContent className="space-y-3">
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <Link
-                      href={`/learn/courses/${enrollment.course_id}`}
-                      className="text-sm font-medium text-primary hover:underline"
-                    >
-                      {enrollment.course_title ?? "Course"}
-                    </Link>
-                    <p className="mt-0.5 text-2xs text-muted-foreground">
-                      {enrollment.completed_at
-                        ? `Completed ${relativeTime(enrollment.completed_at)}`
-                        : "In progress"}
-                    </p>
-                  </div>
-                  <Badge tone={enrollment.completed_at ? "success" : "neutral"}>
-                    {enrollment.status}
-                  </Badge>
-                </div>
-                <Progress value={enrollment.progress} label={`${enrollment.course_title} progress`} />
-              </CardContent>
-            </Card>
-          ))}
-        </div>
+        <CourseLibrary key={learnerId} courses={enrollments} />
       )}
 
       <Card className="mt-6">
         <CardHeader>
-          <CardTitle>Assessments</CardTitle>
+          <h2 className="text-sm font-semibold">Assessments</h2>
         </CardHeader>
         <CardContent className="p-0">
-          {assessments.isLoading ? (
+          {assessments.error ? (
+            <ErrorState error={assessments.error} retry={() => assessments.refetch()} />
+          ) : assessments.isLoading || learner.isLoading ? (
             <div className="space-y-2 p-4">
               <Skeleton />
               <Skeleton />
@@ -129,7 +104,7 @@ export default function MyLearningPage() {
                   <div className="min-w-0">
                     <Link
                       href={`/learn/assessments/${assessment.id}`}
-                      className="text-sm font-medium text-primary hover:underline"
+                      className="break-words text-sm font-medium text-primary hover:underline"
                     >
                       {assessment.title}
                     </Link>

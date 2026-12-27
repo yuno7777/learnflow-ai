@@ -125,6 +125,8 @@ def main() -> None:
             courses = http.get("/api/v1/courses").raise_for_status().json()
             assert courses["total"] == 1
             course_id = courses["items"][0]["id"]
+            profile = http.get(f"/api/v1/learners/{learner['learner_id']}").raise_for_status().json()
+            assert 0 < profile["enrollments"][0]["progress"] < 1, "Demo needs a resumable course"
             course = http.get(f"/api/v1/courses/{course_id}").raise_for_status().json()
             lesson_id = course["modules"][0]["lessons"][0]["id"]
             progress_url = f"/api/v1/learners/{learner['learner_id']}/progress"

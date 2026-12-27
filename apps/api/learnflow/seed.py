@@ -366,6 +366,7 @@ async def seed(reset: bool = False) -> None:
                 select(Module.course_id, Lesson.id)
                 .join(Lesson, Lesson.module_id == Module.id)
                 .where(Module.organization_id == org_id)
+                .order_by(Module.course_id, Module.position, Lesson.position)
             )
         ).all()
         lesson_ids: dict[uuid.UUID, list[str]] = {course.id: [] for course in courses}
@@ -381,7 +382,10 @@ async def seed(reset: bool = False) -> None:
             if enrollment is not None:
                 continue
             all_lessons = lesson_ids[course.id]
-            done = all_lessons[: rng.randint(0, len(all_lessons))]
+            count = rng.randint(0, len(all_lessons))
+            if learner.email == DEMO_LEARNER_EMAIL:
+                count = len(all_lessons) // 2
+            done = all_lessons[:count]
             progress = round(len(done) / len(all_lessons), 3) if all_lessons else 0.0
             session.add(
                 Enrollment(

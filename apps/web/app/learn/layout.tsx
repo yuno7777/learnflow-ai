@@ -53,11 +53,11 @@ export default function LearnLayout({ children }: { children: React.ReactNode })
   return (
     <div className="min-h-screen">
       <header className="sticky top-0 z-30 border-b border-border bg-background/95 backdrop-blur">
-        <div className="mx-auto flex h-14 max-w-4xl items-center gap-4 px-4">
+        <div className="mx-auto flex min-h-14 max-w-4xl flex-wrap items-center gap-x-4 gap-y-1 px-4 py-2 md:flex-nowrap">
           <Link href="/learn" className="text-sm font-semibold tracking-tight">
             LearnFlow
           </Link>
-          <nav className="flex items-center gap-1" aria-label="Learner">
+          <nav className="order-last flex w-full items-center justify-between gap-1 md:order-none md:w-auto" aria-label="Learner">
             {NAV.map((item) => {
               const active =
                 item.href === "/learn" ? pathname === "/learn" : pathname.startsWith(item.href);
@@ -67,7 +67,7 @@ export default function LearnLayout({ children }: { children: React.ReactNode })
                   href={item.href}
                   aria-current={active ? "page" : undefined}
                   className={cn(
-                    "rounded-md px-2.5 py-1.5 text-sm",
+                    "rounded-md px-1.5 py-2 text-xs sm:px-2.5 sm:text-sm",
                     active
                       ? "bg-primary/10 font-medium text-primary"
                       : "text-muted-foreground hover:bg-muted hover:text-foreground",
@@ -80,11 +80,11 @@ export default function LearnLayout({ children }: { children: React.ReactNode })
           </nav>
           <div className="ml-auto flex items-center gap-3">
             {isLoading ? (
-              <Skeleton className="h-4 w-28" />
+              <Skeleton className="hidden h-4 w-28 lg:block" />
             ) : me ? (
               <>
-                <span className="hidden text-xs font-medium sm:block">{me.user.full_name}</span>
-                <Badge tone="info">learner</Badge>
+                <span className="hidden max-w-32 truncate text-xs font-medium lg:block">{me.user.full_name}</span>
+                <span className="hidden sm:block"><Badge tone="info">learner</Badge></span>
               </>
             ) : null}
             <ThemeToggle />
