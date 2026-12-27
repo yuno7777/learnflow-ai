@@ -118,6 +118,21 @@ export function Shell({ children }: { children: React.ReactNode }) {
   };
   const [paletteOpen, setPaletteOpen] = React.useState(false);
   const [mobileOpen, setMobileOpen] = React.useState(false);
+  const menuButton = React.useRef<HTMLButtonElement>(null);
+  const sidebar = React.useRef<HTMLElement>(null);
+
+  React.useEffect(() => {
+    if (!mobileOpen) return;
+    sidebar.current?.querySelector<HTMLButtonElement>("button")?.focus();
+    const close = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setMobileOpen(false);
+        menuButton.current?.focus();
+      }
+    };
+    window.addEventListener("keydown", close);
+    return () => window.removeEventListener("keydown", close);
+  }, [mobileOpen]);
 
   // Redirect to login on authentication failure
   React.useEffect(() => {
@@ -149,17 +164,25 @@ export function Shell({ children }: { children: React.ReactNode }) {
   return (
     <div className="flex min-h-screen">
       {/* Sidebar Navigation */}
+      {mobileOpen && (
+        <button type="button" aria-label="Dismiss navigation" tabIndex={-1}
+          className="fixed inset-0 z-40 bg-black/40 lg:hidden" onClick={() => setMobileOpen(false)} />
+      )}
       <aside
+        id="sidebar"
+        ref={sidebar}
         className={cn(
           "fixed inset-y-0 left-0 z-40 flex w-60 shrink-0 flex-col border-r border-border bg-card",
           "transition-transform lg:sticky lg:top-0 lg:h-screen lg:translate-x-0",
-          mobileOpen ? "translate-x-0" : "-translate-x-full",
+          mobileOpen ? "translate-x-0" : "invisible -translate-x-full lg:visible",
         )}
       >
         <div className="flex h-14 shrink-0 items-center border-b border-border px-4">
           <Link href="/dashboard" className="text-sm font-semibold tracking-tight">
             LearnFlow AI
           </Link>
+          <Button variant="ghost" size="icon" className="ml-auto lg:hidden" aria-label="Close navigation"
+            onClick={() => { setMobileOpen(false); menuButton.current?.focus(); }}>×</Button>
         </div>
         <nav
           className="scrollbar-thin flex-1 overflow-y-auto overscroll-contain px-2 pb-16 pt-2"
@@ -213,6 +236,9 @@ export function Shell({ children }: { children: React.ReactNode }) {
             className="lg:hidden"
             onClick={() => setMobileOpen((open) => !open)}
             aria-label="Toggle navigation"
+            ref={menuButton}
+            aria-expanded={mobileOpen}
+            aria-controls="sidebar"
           >
             ☰
           </Button>
@@ -221,9 +247,8 @@ export function Shell({ children }: { children: React.ReactNode }) {
             className="hidden h-8 flex-1 max-w-xs items-center gap-2 rounded-md border border-border px-3 text-xs text-muted-foreground hover:bg-muted sm:flex"
           >
             Search or jump to…
-            <kbd className="ml-auto rounded border border-border px-1 text-2xs">⌘K</kbd>
           </button>
-          <div className="ml-auto flex items-center gap-3">
+          <div className="ml-auto flex min-w-0 items-center gap-2 sm:gap-3">
             {isLoading ? (
               <Skeleton className="h-4 w-32" />
             ) : me ? (
@@ -231,7 +256,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
                 {me.memberships.length > 1 ? (
                   <Select
                     aria-label="Active organization"
-                    className="h-8 max-w-[190px] text-xs"
+                    className="h-8 min-w-0 max-w-44 text-xs"
                     value={me.organization_id}
                     onChange={(event) => {
                       tokens.setOrganization(event.target.value);
@@ -246,15 +271,15 @@ export function Shell({ children }: { children: React.ReactNode }) {
                     ))}
                   </Select>
                 ) : (
-                  <span className="hidden text-xs font-medium md:block">
+                  <span className="hidden max-w-44 truncate text-xs font-medium md:block">
                     {me.memberships[0]?.organization_name}
                   </span>
                 )}
-                <div className="hidden text-right sm:block">
+                <div className="hidden max-w-48 truncate text-right xl:block">
                   <p className="text-xs font-medium leading-tight">{me.user.full_name}</p>
                   <p className="text-2xs leading-tight text-muted-foreground">{me.user.email}</p>
                 </div>
-                <Badge tone="info">{me.role.replace(/_/g, " ")}</Badge>
+                <span className="hidden sm:block"><Badge tone="info">{me.role.replace(/_/g, " ")}</Badge></span>
               </>
             ) : null}
             <ThemeToggle />

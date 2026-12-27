@@ -378,6 +378,11 @@ export interface Ticket {
 }
 
 export interface Overview {
+  enrollment_count: number;
+  completed_count: number;
+  in_progress_count: number;
+  not_started_count: number;
+  inactive_count: number;
   total_learners: number;
   active_learners: number;
   course_completion_rate: number;

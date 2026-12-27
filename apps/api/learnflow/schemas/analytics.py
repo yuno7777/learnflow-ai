@@ -18,6 +18,11 @@ class AnalyticsFilters(BaseModel):
 class OverviewMetrics(BaseModel):
     total_learners: int
     active_learners: int
+    enrollment_count: int
+    completed_count: int
+    in_progress_count: int
+    not_started_count: int
+    inactive_count: int
     course_completion_rate: float
     average_assessment_score: float | None
     open_support_tickets: int
