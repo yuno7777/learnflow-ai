@@ -100,6 +100,10 @@ python -m learnflow.services.migrate_uploads --tenant TENANT_UUID \
   --rollback-document DOCUMENT_UUID
 ```
 
+Apply verifies the source size and checksum before copying. It prints a JSON report and
+exits with status 1 if any document failed or was skipped. Resolve those rows and rerun
+the same command. Successfully migrated documents are skipped on retry.
+
 Run the inventory again after migration. Only `already_migrated` rows should remain. Rollback
 verifies both retained copies against the document checksum and does not delete the object.
 

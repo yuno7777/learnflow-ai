@@ -37,11 +37,16 @@ def _sha256(data: bytes) -> str:
 
 
 async def inspect_document(document: Document) -> MigrationResult:
+    result, _ = await _verified_source(document)
+    return result
+
+
+async def _verified_source(document: Document) -> tuple[MigrationResult, bytes | None]:
     source = document.storage_path
     if source.startswith("s3://"):
-        return MigrationResult(str(document.id), "already_migrated", source)
+        return MigrationResult(str(document.id), "already_migrated", source), None
     if not source or not await uploads.upload_exists(source):
-        return MigrationResult(str(document.id), "missing_source", source)
+        return MigrationResult(str(document.id), "missing_source", source), None
     data = await uploads.read_upload(source)
     checksum = _sha256(data)
     if checksum != document.checksum:
@@ -51,19 +56,26 @@ async def inspect_document(document: Document) -> MigrationResult:
             source,
             checksum=checksum,
             error=f"expected {document.checksum}",
-        )
-    return MigrationResult(str(document.id), "ready", source, checksum=checksum)
+        ), None
+    if len(data) != document.size_bytes:
+        return MigrationResult(
+            str(document.id),
+            "size_mismatch",
+            source,
+            checksum=checksum,
+            error=f"expected {document.size_bytes} bytes, found {len(data)}",
+        ), None
+    return MigrationResult(str(document.id), "ready", source, checksum=checksum), data
 
 
 async def migrate_document(session: AsyncSession, document: Document) -> MigrationResult:
     """Copy one original to S3, verify it, then atomically switch its database pointer."""
     if settings.upload_backend != "s3" or not settings.s3_bucket:
         raise ValueError("UPLOAD_BACKEND=s3 and S3_BUCKET are required for migration")
-    inspected = await inspect_document(document)
-    if inspected.status != "ready":
+    inspected, data = await _verified_source(document)
+    if data is None:
         return inspected
 
-    data = await uploads.read_upload(inspected.source)
     suffix = Path(document.filename).suffix or Path(inspected.source).suffix
     destination = await uploads.store_upload(
         document.organization_id, document.id, suffix.lower(), data
@@ -220,6 +232,10 @@ def main() -> None:
     except (FileNotFoundError, RuntimeError, ValueError) as exc:
         parser.exit(1, f"{exc}\n")
     print(json.dumps([asdict(result) for result in results], indent=2, sort_keys=True))
+    if args.apply and any(r.status not in {"migrated", "already_migrated"} for r in results):
+        parser.exit(
+            1, "Some originals were not migrated. Review the JSON report before retrying.\n"
+        )
 
 
 if __name__ == "__main__":
