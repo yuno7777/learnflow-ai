@@ -164,3 +164,12 @@ async def test_truncated_tool_call_is_never_executed(monkeypatch):
     transport(monkeypatch, chunks)
     with pytest.raises(ProviderUnavailable):
         await OpenAICompatibleLLM(api_key="test").complete([], model="test", on_delta=AsyncMock())
+
+
+async def test_zero_retries_still_makes_initial_request(session, monkeypatch):
+    monkeypatch.setattr(settings, "llm_max_retries", 0)
+    client = gateway.AIGateway(session, uuid4())
+    vectors, _ = await client.embed(["sample"])
+    assert len(vectors) == 1
+    reply = await client.complete("learner_assistant", [ChatMessage("user", "hello")])
+    assert reply.text

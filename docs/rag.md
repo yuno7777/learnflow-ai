@@ -87,7 +87,7 @@ remain deterministic. This small probe does not measure general answer faithfuln
 If retrieval returns nothing above the threshold, the request **never reaches the model**: the
 endpoint returns a refusal, no citations, zero output tokens.
 
-When context is found, the prompt (`rag_answer`, version 3) numbers each passage with its
+When context is found, the prompt (`rag_answer`, version 4) numbers each passage with its
 document name, page and section, and instructs the model to answer only from those passages
 with inline `[n]` citations. The response records the citations, the retrieved chunk ids on
 the `llm_calls` row, the model, token counts, estimated cost and both latencies.

@@ -167,7 +167,7 @@ class AIGateway:
             used_fallback = provider_name != (provider or settings.llm_provider)
 
             # 2. Retry loop with exponential backoff
-            for attempt in range(settings.llm_max_retries):
+            for attempt in range(max(1, settings.llm_max_retries)):
                 attempts += 1
                 try:
                     client = get_llm(provider_name)
@@ -257,7 +257,7 @@ class AIGateway:
         started = time.perf_counter()
         last_error: Exception | None = None
 
-        for attempt in range(settings.llm_max_retries):
+        for attempt in range(max(1, settings.llm_max_retries)):
             try:
                 result = await embedder.embed(texts, model=model)
                 cost = estimate_cost(result.model, result.input_tokens, 0)

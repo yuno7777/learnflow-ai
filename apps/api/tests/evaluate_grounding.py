@@ -68,6 +68,8 @@ async def test_live_grounding(client, org_a, monkeypatch):
                 not result["refused"]
                 and supported_fact(result["answer"], result["citations"], sources[source], fact)
             )
+            if not supported[-1]:
+                print(f"Unsupported response for {question!r}: {result['answer']!r}")
         for question in UNANSWERABLE:
             result = await ask(question)
             refused.append(

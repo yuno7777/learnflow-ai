@@ -517,7 +517,7 @@ sequenceDiagram
         API-->>Learner: Refusal: "I don't have enough information..." (0 tokens used)
     else Grounded Context Found
         API->>DB: Fetch chunk text, document name, page, section
-        API->>Gateway: complete("rag_answer", prompt_v3, context)
+        API->>Gateway: complete("rag_answer", prompt_v4, context)
         Gateway->>LLM: POST /chat/completions (temperature=0.1)
         LLM-->>Gateway: Completion with [1], [2] citations
         Gateway->>DB: INSERT INTO llm_calls + usage_records
