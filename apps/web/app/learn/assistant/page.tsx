@@ -1,6 +1,6 @@
 "use client";
 
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import * as React from "react";
 import { toast } from "sonner";
 
@@ -12,10 +12,13 @@ import {
   CardHeader,
   CardTitle,
   EmptyState,
+  ErrorState,
+  Select,
   Textarea,
 } from "@/components/ui";
-import { ApiError, api } from "@/lib/api";
-import type { AssistantReply, Me } from "@/lib/types";
+import { api, request } from "@/lib/api";
+import { readTutor } from "@/lib/tutor";
+import type { AssistantReply, Me, Page } from "@/lib/types";
 
 const TOOL_LABELS: Record<string, string> = {
   search_knowledge_base: "Looked it up in your course material",
@@ -31,52 +34,101 @@ const SUGGESTIONS = [
   "Explain this topic in simpler terms",
 ];
 
-interface Turn {
-  question: string;
-  reply: AssistantReply;
-}
+type Message = Pick<AssistantReply, "citations" | "tool_calls"> & {
+  role: "user" | "assistant";
+  content: string;
+};
 
 export default function LearnerAskPage() {
+  const me = useQuery({ queryKey: ["me"], queryFn: () => api.get<Me>("/api/v1/auth/me") });
+  if (me.error) return <ErrorState error={me.error} retry={() => me.refetch()} />;
+  if (!me.data?.learner_id) return null;
+  return <Tutor key={me.data.learner_id} learner={me.data.learner_id} />;
+}
+
+function Tutor({ learner }: { learner: string }) {
+  const client = useQueryClient();
   const [question, setQuestion] = React.useState("");
   const [conversationId, setConversationId] = React.useState<string | null>(null);
-  const [turns, setTurns] = React.useState<Turn[]>([]);
-
-  const me = useQuery({ queryKey: ["me"], queryFn: () => api.get<Me>("/api/v1/auth/me") });
+  const [draft, setDraft] = React.useState("");
+  const controller = React.useRef<AbortController | null>(null);
+  React.useEffect(() => () => controller.current?.abort(), []);
+  const recent = useQuery({
+    queryKey: ["tutor", learner, "recent"],
+    queryFn: () => api.get<Page<{ id: string; title: string }>>("/api/v1/conversations", {
+      kind: "learner_assistant", limit: 30,
+    }),
+  });
+  const history = useQuery({
+    queryKey: ["tutor", learner, conversationId],
+    queryFn: () => api.get<Message[]>(`/api/v1/assistant/messages/${conversationId}`),
+    enabled: Boolean(conversationId),
+  });
+  const messages = history.data ?? [];
+  const turns = messages.flatMap((message, index) => {
+    const reply = messages[index + 1];
+    return message.role === "user" && reply?.role === "assistant"
+      ? [{ question: message.content, reply }] : [];
+  });
 
   const ask = useMutation({
-    mutationFn: (text: string) =>
-      api.post<AssistantReply>("/api/v1/assistant/ask", {
-        question: text,
-        // The server forces this to the caller's own learner record anyway; sending it
-        // keeps the progress and recommendation tools available.
-        learner_id: me.data?.learner_id ?? undefined,
-        conversation_id: conversationId ?? undefined,
-      }),
+    mutationFn: async (text: string) => {
+      const abort = new AbortController();
+      controller.current = abort;
+      setDraft("");
+      const response = await request<Response>("/api/v1/assistant/ask/stream", {
+        method: "POST", stream: true, signal: abort.signal,
+        body: { question: text, conversation_id: conversationId },
+      });
+      return readTutor(response, chunk => setDraft(previous => previous + chunk));
+    },
     onSuccess: (reply, text) => {
+      client.setQueryData<Message[]>(["tutor", learner, reply.conversation_id], [
+        ...messages,
+        { role: "user", content: text, citations: [], tool_calls: [] },
+        { role: "assistant", content: reply.answer, citations: reply.citations, tool_calls: reply.tool_calls },
+      ]);
       setConversationId(reply.conversation_id);
-      setTurns((previous) => [...previous, { question: text, reply }]);
+      void recent.refetch();
       setQuestion("");
       if (reply.tool_calls.some((call) => call.name === "create_support_ticket")) {
         toast.info("That has been passed to a person on the support team");
       }
     },
-    onError: (error) => toast.error(error instanceof ApiError ? error.message : "Request failed"),
+    onSettled: () => { controller.current = null; },
   });
 
   const send = (text: string) => {
-    if (text.trim().length > 2) ask.mutate(text.trim());
+    if (!ask.isPending && !history.isLoading && !history.error && text.trim().length > 2) {
+      setQuestion(text.trim());
+      ask.mutate(text.trim());
+    }
   };
 
   return (
     <>
-      <h1 className="text-xl font-semibold tracking-tight">Ask a question</h1>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-xl font-semibold tracking-tight">Ask a question</h1>
+        <Select aria-label="Recent conversations" className="w-full sm:w-72" disabled={ask.isPending}
+          value={conversationId ?? ""} onChange={event => {
+            setConversationId(event.target.value || null);
+            setQuestion("");
+            ask.reset();
+          }}>
+          <option value="">New conversation</option>
+          {recent.data?.items.map(chat => <option key={chat.id} value={chat.id}>{chat.title}</option>)}
+        </Select>
+      </div>
       <p className="mt-1 text-xs text-muted-foreground">
         Answers come from your organization&apos;s own course material, with the sources shown.
         If the material does not cover it, you will be told rather than guessed at.
       </p>
 
       <div className="mt-4 space-y-4">
-        {turns.length === 0 && !ask.isPending && (
+        {recent.error && <ErrorState error={recent.error} retry={() => recent.refetch()} />}
+        {history.error && <ErrorState error={history.error} retry={() => history.refetch()} />}
+        {history.isLoading && <p role="status">Loading conversation…</p>}
+        {!conversationId && !ask.isPending && (
           <EmptyState
             title="What would you like to know?"
             action={
@@ -93,11 +145,11 @@ export default function LearnerAskPage() {
 
         {turns.map((turn, index) => (
           <Card key={index}>
-            <CardHeader>
+            <CardHeader className="break-words">
               <CardTitle>{turn.question}</CardTitle>
             </CardHeader>
             <CardContent className="space-y-3">
-              <p className="whitespace-pre-wrap text-sm leading-relaxed">{turn.reply.answer}</p>
+              <p className="whitespace-pre-wrap break-words text-sm leading-relaxed">{turn.reply.content}</p>
 
               {turn.reply.tool_calls.length > 0 && (
                 <ul className="flex flex-wrap gap-1.5">
@@ -138,6 +190,17 @@ export default function LearnerAskPage() {
         ))}
       </div>
 
+      {ask.isPending && (
+        <Card className="mt-4 break-words p-4">
+          <CardTitle>{ask.variables}</CardTitle>
+          <p role="status" className="mt-3 whitespace-pre-wrap text-sm leading-relaxed">
+            {draft || "Checking your course material…"}
+          </p>
+        </Card>
+      )}
+      {ask.error && ask.error.name !== "AbortError" && (
+        <p role="alert" className="mt-3 text-sm">{ask.error.message}</p>
+      )}
       <form
         className="sticky bottom-0 mt-4 flex gap-2 border-t border-border bg-background pt-4"
         onSubmit={(event) => {
@@ -147,19 +210,23 @@ export default function LearnerAskPage() {
       >
         <Textarea
           value={question}
-          onChange={(event) => setQuestion(event.target.value)}
+          maxLength={4000}
+          disabled={ask.isPending}
+          onChange={(event) => { setQuestion(event.target.value); ask.reset(); }}
           onKeyDown={(event) => {
             if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
               event.currentTarget.form?.requestSubmit();
             }
           }}
-          placeholder="Ask about your course…  (⌘↵ to send)"
+          placeholder="Ask about your course…"
           className="min-h-[56px]"
           aria-label="Question"
         />
-        <Button type="submit" loading={ask.isPending} disabled={question.trim().length < 3}>
+        {ask.isPending ? (
+          <Button type="button" variant="secondary" onClick={() => controller.current?.abort()}>Stop</Button>
+        ) : <Button type="submit" disabled={question.trim().length < 3 || history.isLoading || !!history.error}>
           Ask
-        </Button>
+        </Button>}
       </form>
     </>
   );

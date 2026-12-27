@@ -29,7 +29,7 @@ from __future__ import annotations
 import re
 import time
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from sqlalchemy import or_, select
@@ -50,7 +50,10 @@ REFUSAL = (
     "I don't have enough information in this knowledge base to answer that. "
     "Try rephrasing, or upload a document that covers it."
 )
-_WORD = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{2,}")
+_WORD = re.compile(r"[a-z0-9]+(?:[._-][a-z0-9]+)*")
+_STOP = frozenset(
+    "the and for what how does with from are was you who which when where why can".split()
+)
 
 
 @dataclass(slots=True)
@@ -90,14 +93,13 @@ class Answer:
     result: AIResult | None
 
 
+def _terms(text: str) -> list[str]:
+    return [word for word in _WORD.findall(text.lower()) if len(word) >= 3 and word not in _STOP]
+
+
 def _keywords(query: str) -> list[str]:
     """Extracts non-stopword alphanumeric search terms from the query."""
-    stop = {"the", "and", "for", "what", "how", "does", "with", "from", "are", "was", "you"}
-    seen: list[str] = []
-    for word in _WORD.findall(query.lower()):
-        if word not in stop and word not in seen:
-            seen.append(word)
-    return seen[:8]
+    return list(dict.fromkeys(_terms(query)))[:8]
 
 
 async def _keyword_matches(
@@ -114,13 +116,14 @@ async def _keyword_matches(
         return []
     stmt = select(DocumentChunk.vector_id).where(
         DocumentChunk.organization_id == organization_id,
-        or_(*[DocumentChunk.content.ilike(f"%{t}%") for t in terms]),
+        or_(*[DocumentChunk.content.icontains(t, autoescape=True) for t in terms]),
     )
     if knowledge_base_id:
         stmt = stmt.where(DocumentChunk.knowledge_base_id == knowledge_base_id)
     if document_ids:
         stmt = stmt.where(DocumentChunk.document_id.in_(document_ids))
-    return list((await session.execute(stmt.limit(limit))).scalars().all())
+    stmt = stmt.order_by(DocumentChunk.vector_id).limit(limit)
+    return list((await session.execute(stmt)).scalars().all())
 
 
 def _fuse(dense: list[Match], keyword_ids: list[str]) -> list[Match]:
@@ -138,6 +141,37 @@ def _fuse(dense: list[Match], keyword_ids: list[str]) -> list[Match]:
         scores[cid] = scores.get(cid, 0.0) + 1.0 / (RRF_K + rank + 1)
     ranked = sorted(scores, key=lambda k: scores[k], reverse=True)
     return [by_id[cid] for cid in ranked if cid in by_id]
+
+
+def _rerank(query: str, candidates: list[Citation]) -> list[Citation]:
+    """Score bounded passages, retaining the original dense score for the API."""
+    words = _terms(query)[:32]
+    terms = set(words)
+    pairs = set(zip(words, words[1:], strict=False))
+    codes = {word for word in terms if any(c.isdigit() for c in word)}
+
+    def relevance(passage: str) -> float:
+        tokens = _terms(passage)
+        present = set(tokens)
+        adjacent = set(zip(tokens, tokens[1:], strict=False))
+        return (
+            0.20 * len(terms & present) / max(1, len(terms))
+            + 0.30 * len(pairs & adjacent) / max(1, len(pairs))
+            + 0.30 * len(codes & present) / max(1, len(codes))
+        )
+
+    scored = []
+    for rank, item in enumerate(candidates):
+        # Overlap so matches near a boundary are still visible to the answering model.
+        content = item.snippet
+        starts = range(0, max(1, len(content) - 300), 300)
+        windows = (content[start : start + 600] for start in starts)
+        signal, snippet = max(((relevance(s), s) for s in windows), key=lambda pair: pair[0])
+        # Retain the exact RRF ordering when the query has no lexical signal.
+        scored.append((signal, rank, replace(item, snippet=snippet)))
+    if any(signal for signal, _, _ in scored):
+        scored.sort(key=lambda row: row[0] + 0.35 * row[2].score + 0.1 / (row[1] + 1), reverse=True)
+    return [item for _, _, item in scored]
 
 
 async def retrieve(
@@ -182,21 +216,25 @@ async def retrieve(
     )
 
     # 3. Fuse rankings and enforce minimum score threshold
-    fused = [m for m in _fuse(dense, keyword_ids) if m.score >= min_score][:top_k]
+    fused = [m for m in _fuse(dense, keyword_ids) if m.score >= min_score]
 
     # 4. Hydrate citation metadata from PostgreSQL
     citations: list[Citation] = []
     if fused:
-        rows = (
-            await session.execute(
-                select(DocumentChunk, Document.filename)
-                .join(Document, Document.id == DocumentChunk.document_id)
-                .where(
-                    DocumentChunk.organization_id == organization_id,
-                    DocumentChunk.vector_id.in_([m.id for m in fused]),
-                )
+        stmt = (
+            select(DocumentChunk, Document.filename)
+            .join(Document, Document.id == DocumentChunk.document_id)
+            .where(
+                Document.organization_id == organization_id,
+                DocumentChunk.organization_id == organization_id,
+                DocumentChunk.vector_id.in_([m.id for m in fused]),
             )
-        ).all()
+        )
+        if knowledge_base_id:
+            stmt = stmt.where(DocumentChunk.knowledge_base_id == knowledge_base_id)
+        if document_ids:
+            stmt = stmt.where(DocumentChunk.document_id.in_(document_ids))
+        rows = (await session.execute(stmt)).all()
         by_vector = {chunk.vector_id: (chunk, filename) for chunk, filename in rows}
         for match in fused:
             entry = by_vector.get(match.id)
@@ -208,13 +246,14 @@ async def retrieve(
                     chunk_id=str(chunk.id),
                     document_id=str(chunk.document_id),
                     document_name=filename,
-                    snippet=chunk.content[:600],
+                    snippet=chunk.content,
                     score=round(match.score, 4),
                     page=chunk.page_number,
                     section=chunk.section,
                 )
             )
 
+    citations = _rerank(query, citations)[:top_k]
     confidence = round(sum(c.score for c in citations[:3]) / max(1, len(citations[:3])), 4)
     return Retrieval(
         citations=citations,
@@ -244,6 +283,7 @@ async def answer_question(
     knowledge_base_id: uuid.UUID | None = None,
     document_ids: list[uuid.UUID] | None = None,
     history: list[ChatMessage] | None = None,
+    top_k: int | None = None,
 ) -> Answer:
     """Executes full Grounded RAG Question Answering pipeline."""
     # 1. Retrieve relevant passages
@@ -254,6 +294,7 @@ async def answer_question(
         organization_id=organization_id,
         knowledge_base_id=knowledge_base_id,
         document_ids=document_ids,
+        top_k=top_k,
     )
 
     # 2. Hard refusal gate: if no chunks found, return refusal with ZERO token cost

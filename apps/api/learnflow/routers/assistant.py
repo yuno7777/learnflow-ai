@@ -29,21 +29,28 @@ User Question
 
 from __future__ import annotations
 
+import asyncio
 import json
 import uuid
+from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
 
 from fastapi import APIRouter, Request, status
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from ..ai.base import ChatMessage
 from ..ai.gateway import AIGateway
 from ..ai.prompts import LEARNER_ASSISTANT
 from ..ai.tools import TOOL_DEFINITIONS, ToolBox
+from ..db import session_scope
 from ..deps import PrincipalDep, RepoDep, SessionDep, scoped_learner_id
+from ..errors import NotFound
 from ..models import Conversation, Learner, Message
 from ..schemas.knowledge import MessageOut
 from ..services import jobs
+from ..services.conversations import owned_conversation
+from ..services.repository import TenantRepo
 
 router = APIRouter(tags=["assistant"])
 
@@ -95,6 +102,79 @@ async def ask(
     request: Request,
 ) -> AssistantReply:
     """Interacts with the AI assistant, executing function calling tools and returning citations."""
+    return await _answer(body, repo, session, principal, request)
+
+
+async def _thread(
+    repo: TenantRepo, principal: PrincipalDep, body: AssistantAsk
+) -> Conversation | None:
+    learner_id = scoped_learner_id(principal, body.learner_id)
+    if not body.conversation_id:
+        return None
+    conversation = await owned_conversation(
+        repo, principal, body.conversation_id, "learner_assistant"
+    )
+    if conversation.learner_id != learner_id:
+        raise NotFound("Conversation not found")
+    return conversation
+
+
+@router.post("/assistant/ask/stream", response_class=StreamingResponse)
+async def stream_answer(
+    body: AssistantAsk, repo: RepoDep, principal: PrincipalDep, request: Request
+) -> StreamingResponse:
+    """Validate access before headers and publish a final reply only after commit."""
+    await _thread(repo, principal, body)
+    if body.learner_id:
+        await repo.get(Learner, body.learner_id)
+
+    async def events() -> AsyncIterator[str]:
+        queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=32)
+
+        async def emit(text: str) -> None:
+            await queue.put({"type": "delta", "text": text})
+
+        async def produce() -> None:
+            try:
+                # The request middleware commits at response.start, before generation.
+                async with session_scope() as session:
+                    scoped = TenantRepo(session, repo.organization_id)
+                    reply = await _answer(body, scoped, session, principal, request, emit)
+                await queue.put({"type": "done", "reply": reply.model_dump(mode="json")})
+            except Exception:
+                await queue.put(
+                    {
+                        "type": "error",
+                        "message": "The tutor could not finish this answer. Please try again.",
+                    }
+                )
+
+        task = asyncio.create_task(produce())
+        try:
+            while True:
+                event = await queue.get()
+                yield json.dumps(event) + "\n"
+                if event["type"] != "delta":
+                    break
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+    return StreamingResponse(
+        events(),
+        media_type="application/x-ndjson",
+        headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+    )
+
+
+async def _answer(
+    body: AssistantAsk,
+    repo: TenantRepo,
+    session: SessionDep,
+    principal: PrincipalDep,
+    request: Request,
+    on_delta: Callable[[str], Awaitable[None]] | None = None,
+) -> AssistantReply:
     gateway = AIGateway(
         session,
         repo.organization_id,
@@ -105,10 +185,10 @@ async def ask(
     learner = await repo.get(Learner, learner_id) if learner_id else None
 
     # 1. Fetch or create conversation thread
-    conversation = (
-        await repo.get(Conversation, body.conversation_id)
-        if body.conversation_id
-        else repo.add(
+    conversation = await _thread(repo, principal, body)
+    recent = conversation.messages[-12:] if conversation else []
+    if conversation is None:
+        conversation = repo.add(
             Conversation(
                 title=body.question[:120],
                 kind="learner_assistant",
@@ -116,19 +196,29 @@ async def ask(
                 user_id=principal.user.id if principal.user else None,
             )
         )
-    )
     await repo.flush()
     repo.add(Message(conversation_id=conversation.id, role="user", content=body.question))
 
     # 2. Render prompt and execute initial grounding pass
     toolbox = ToolBox(session, gateway, repo.organization_id, learner)
     system, user = LEARNER_ASSISTANT.render(question=body.question)
-    messages = [ChatMessage("system", system), ChatMessage("user", user)]
+    messages = [ChatMessage("system", system)]
+    messages.extend(
+        ChatMessage(m.role, m.content[:2000]) for m in recent if m.role in {"user", "assistant"}
+    )
+    messages.append(ChatMessage("user", user))
     executed: list[dict[str, Any]] = []
 
     # Unconditional RAG grounding query
-    grounding = await toolbox.call("search_knowledge_base", {"query": body.question, "top_k": 5})
-    executed.append({"name": "search_knowledge_base", "arguments": {"query": body.question}})
+    query = body.question
+    if recent and any(
+        word.strip(".,?!") in {"that", "this", "those", "it", "them"}
+        for word in query.lower().split()
+    ):
+        previous = next((m.content for m in reversed(recent) if m.role == "user"), "")
+        query = f"{previous[:500]} {query}"[:4000]
+    grounding = await toolbox.call("search_knowledge_base", {"query": query, "top_k": 5})
+    executed.append({"name": "search_knowledge_base", "arguments": {"query": query}})
     messages.append(
         ChatMessage(
             "user",
@@ -147,12 +237,13 @@ async def ask(
             tools=TOOL_DEFINITIONS,
             temperature=0.2,
             max_tokens=1200,
+            on_delta=on_delta,
             retrieved_chunk_ids=[c["chunk_id"] for c in toolbox.citations],
         )
         if not result.tool_calls:
             break  # Model is ready with its final natural language answer
 
-        messages.append(ChatMessage("assistant", result.text or ""))
+        messages.append(ChatMessage("assistant", result.text or "", tool_calls=result.tool_calls))
         for call in result.tool_calls:
             output = await toolbox.call(call.name, call.arguments)
             executed.append({"name": call.name, "arguments": call.arguments})
@@ -166,6 +257,8 @@ async def ask(
             )
 
     assert result is not None
+    if result.tool_calls:
+        raise RuntimeError("Tutor tool limit reached")
     # 4. Save assistant response and citations to database
     assistant_message = repo.add(
         Message(
@@ -193,9 +286,11 @@ async def ask(
 
 
 @router.get("/assistant/messages/{conversation_id}", response_model=list[MessageOut])
-async def history(conversation_id: uuid.UUID, repo: RepoDep) -> list[Message]:
+async def history(
+    conversation_id: uuid.UUID, repo: RepoDep, principal: PrincipalDep
+) -> list[Message]:
     """Returns full chronological chat history for a conversation."""
-    conversation = await repo.get(Conversation, conversation_id)
+    conversation = await owned_conversation(repo, principal, conversation_id, "learner_assistant")
     return conversation.messages
 
 

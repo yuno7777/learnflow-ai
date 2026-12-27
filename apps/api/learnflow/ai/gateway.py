@@ -44,7 +44,7 @@ from ..config import settings
 from ..errors import ProviderError
 from ..logging import get_logger
 from ..models import LLMCall, UsageRecord
-from .base import ChatMessage, Completion, ProviderRateLimited, ProviderUnavailable
+from .base import ChatMessage, Completion, DeltaHandler, ProviderRateLimited, ProviderUnavailable
 from .pricing import estimate_cost
 from .prompts import Prompt
 from .registry import get_embedder, get_llm
@@ -126,6 +126,7 @@ class AIGateway:
         max_tokens: int = 2048,
         tools: list[dict[str, Any]] | None = None,
         retrieved_chunk_ids: list[str] | None = None,
+        on_delta: DeltaHandler | None = None,
     ) -> AIResult:
         """Executes a chat completion with retries, fallback provider failover, and Pydantic
         validation.
@@ -141,6 +142,7 @@ class AIGateway:
             max_tokens: Max tokens to generate.
             tools: Function calling definitions for assistant tools.
             retrieved_chunk_ids: Vector chunk IDs included in prompt context (for RAG citations).
+            on_delta: Awaited for each text fragment. Once emitted, retries cannot safely replay it.
 
         Returns:
             AIResult: Normalized result containing text, parsed object, tokens, cost, and latency.
@@ -152,6 +154,13 @@ class AIGateway:
         used_fallback = False
         schema_failed = False
         last_error: Exception | None = None
+        emitted = False
+
+        async def emit(text: str) -> None:
+            nonlocal emitted
+            if on_delta and text:
+                emitted = True
+                await on_delta(text)
 
         # 1. Iterate through provider chain (Primary -> Fallback)
         for provider_name in self._provider_chain(provider):
@@ -169,6 +178,7 @@ class AIGateway:
                         max_tokens=max_tokens,
                         json_schema=json_schema,
                         tools=tools,
+                        on_delta=emit if on_delta else None,
                     )
 
                     # 3. Pydantic validation & self-repair pass
@@ -197,14 +207,20 @@ class AIGateway:
                     )
                 except ProviderRateLimited as exc:
                     last_error = exc
+                    if emitted:
+                        break
                     await asyncio.sleep(exc.retry_after or (2**attempt))
                 except (ProviderUnavailable, ValidationError, ValueError) as exc:
                     last_error = exc
+                    if emitted:
+                        break
                     if isinstance(exc, ValueError) and not isinstance(exc, ProviderUnavailable):
                         # Client input error or unrepairable schema: retrying won't help
                         break
                     await asyncio.sleep(0.25 * (2**attempt))
             log.warning("llm_provider_exhausted", provider=provider_name, operation=operation)
+            if emitted:
+                break
 
         # 5. All providers and retries failed: log error and raise ProviderError (502)
         await self._record(

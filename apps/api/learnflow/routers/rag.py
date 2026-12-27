@@ -26,11 +26,12 @@ from __future__ import annotations
 import uuid
 from dataclasses import asdict
 
-from fastapi import APIRouter, Depends, Request, status
+from fastapi import APIRouter, Depends, Query, Request, status
 
 from ..ai.base import ChatMessage
 from ..ai.gateway import AIGateway
 from ..deps import PrincipalDep, RepoDep, SessionDep, require
+from ..errors import NotFound
 from ..models import Conversation, Message
 from ..rag.retrieval import answer_question
 from ..schemas.common import Page, PageParams, page_params
@@ -43,6 +44,7 @@ from ..schemas.knowledge import (
     RagAnswer,
     RagQuery,
 )
+from ..services.conversations import owned_conversation, owner_filters
 
 router = APIRouter(tags=["rag"])
 
@@ -72,7 +74,9 @@ async def query(
 
     # 1. Fetch or create conversation thread
     conversation = (
-        await repo.get(Conversation, body.conversation_id) if body.conversation_id else None
+        await owned_conversation(repo, principal, body.conversation_id, "admin_rag")
+        if body.conversation_id
+        else None
     )
     history: list[ChatMessage] = []
     if conversation is not None:
@@ -83,6 +87,7 @@ async def query(
             Conversation(
                 title=body.question[:120],
                 kind="admin_rag",
+                learner_id=principal.learner_id if principal.is_learner else None,
                 knowledge_base_id=body.knowledge_base_id,
                 user_id=principal.user.id if principal.user else None,
             )
@@ -99,6 +104,7 @@ async def query(
         organization_id=repo.organization_id,
         knowledge_base_id=body.knowledge_base_id,
         document_ids=body.document_ids,
+        top_k=body.top_k,
         history=history,
     )
     citations = [CitationOut(**asdict(c)) for c in result.retrieval.citations]
@@ -136,11 +142,24 @@ async def query(
 
 @router.get("/conversations", response_model=Page[ConversationOut], summary="List conversations")
 async def list_conversations(
-    repo: RepoDep, params: PageParams = Depends(page_params)
+    repo: RepoDep,
+    principal: PrincipalDep,
+    params: PageParams = Depends(page_params),
+    kind: str | None = Query(None, pattern="^(learner_assistant|admin_rag)$"),
 ) -> Page[ConversationOut]:
-    """Lists conversations in the current tenant."""
+    """List the caller's conversations without fetching message bodies."""
+    from sqlalchemy.orm import raiseload
+
+    filters = owner_filters(principal)
+    if kind:
+        filters.append(Conversation.kind == kind)
     items, total = await repo.list(
-        Conversation, sort=params.sort, limit=params.limit, offset=params.offset
+        Conversation,
+        where=filters,
+        options=[raiseload(Conversation.messages)],
+        sort=params.sort,
+        limit=params.limit,
+        offset=params.offset,
     )
     return Page(
         items=[ConversationOut.model_validate(i) for i in items],
@@ -155,9 +174,11 @@ async def list_conversations(
     response_model=ConversationDetail,
     summary="Conversation with full message history",
 )
-async def get_conversation(conversation_id: uuid.UUID, repo: RepoDep) -> ConversationDetail:
+async def get_conversation(
+    conversation_id: uuid.UUID, repo: RepoDep, principal: PrincipalDep
+) -> ConversationDetail:
     """Returns conversation thread and all chronological messages."""
-    conversation = await repo.get(Conversation, conversation_id)
+    conversation = await owned_conversation(repo, principal, conversation_id)
     detail = ConversationDetail.model_validate(conversation)
     detail.messages = [MessageOut.model_validate(m) for m in conversation.messages]
     return detail
@@ -169,10 +190,16 @@ async def get_conversation(conversation_id: uuid.UUID, repo: RepoDep) -> Convers
     summary="Rate an assistant answer (feeds AI observability)",
 )
 async def rate_message(
-    conversation_id: uuid.UUID, message_id: uuid.UUID, body: FeedbackIn, repo: RepoDep
+    conversation_id: uuid.UUID,
+    message_id: uuid.UUID,
+    body: FeedbackIn,
+    repo: RepoDep,
+    principal: PrincipalDep,
 ) -> None:
     """Records user quality rating on an assistant answer."""
-    await repo.get(Conversation, conversation_id)
+    await owned_conversation(repo, principal, conversation_id)
     message = await repo.get(Message, message_id)
+    if message.conversation_id != conversation_id or message.role != "assistant":
+        raise NotFound("Message not found")
     message.feedback = body.rating
     await repo.flush()
