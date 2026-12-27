@@ -90,6 +90,19 @@ embeddings. Start here; nothing needs configuring and no calls leave the machine
 | `S3_REGION` | `us-east-1` | Signing region |
 | `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` | unset | Optional static credentials. Prefer the runtime credential provider in production |
 
+Inventory a tenant before switching writers, then apply the checksum-gated migration. The source
+file remains in place and every successful pointer change is recorded in the immutable audit log.
+
+```bash
+python -m learnflow.services.migrate_uploads --tenant TENANT_UUID
+python -m learnflow.services.migrate_uploads --tenant TENANT_UUID --apply
+python -m learnflow.services.migrate_uploads --tenant TENANT_UUID \
+  --rollback-document DOCUMENT_UUID
+```
+
+Run the inventory again after migration. Only `already_migrated` rows should remain. Rollback
+verifies both retained copies against the document checksum and does not delete the object.
+
 ## Automation
 
 | Variable | Default | Notes |
