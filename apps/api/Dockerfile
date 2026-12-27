@@ -7,7 +7,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-# libmagic/poppler are not needed: extraction is pure Python (pypdf, python-docx).
+# Text extraction needs no external tools by default.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends curl build-essential \
  && rm -rf /var/lib/apt/lists/*
@@ -32,6 +32,12 @@ CMD ["uvicorn", "learnflow.main:app", "--host", "0.0.0.0", "--port", "8000"]
 
 
 FROM base AS worker
+ARG WITH_OCR=false
+USER root
+RUN if [ "$WITH_OCR" = "true" ]; then \
+      apt-get update && apt-get install -y --no-install-recommends \
+        poppler-utils tesseract-ocr tesseract-ocr-eng && rm -rf /var/lib/apt/lists/*; \
+    fi
 USER learnflow
 HEALTHCHECK NONE
 CMD ["arq", "learnflow.worker.main.WorkerSettings"]

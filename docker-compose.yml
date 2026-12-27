@@ -126,7 +126,13 @@ services:
     build:
       context: ./apps/api
       target: worker
-    environment: *api-env
+      args:
+        WITH_OCR: ${OCR_ENABLED:-false}
+    environment:
+      <<: *api-env
+      OCR_ENABLED: ${OCR_ENABLED:-false}
+      OCR_MAX_PAGES: ${OCR_MAX_PAGES:-12}
+      OCR_TIMEOUT_SECONDS: ${OCR_TIMEOUT_SECONDS:-60}
     volumes:
       - uploads:/data/uploads
     depends_on:
