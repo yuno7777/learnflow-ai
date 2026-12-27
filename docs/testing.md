@@ -18,6 +18,11 @@ docker compose up -d && docker compose exec api python -m learnflow.seed
 cd apps/web && E2E_RUN=1 npx playwright test
 ```
 
+Use a fresh demo seed for the learner resume and dashboard filters. Set
+`E2E_DISPOSABLE=1` only on an isolated test database to exercise certificate printing.
+This test completes the remaining lessons, prints a PDF, reopens those lessons and
+checks that the certificate is unavailable. Activity timestamps may change.
+
 ## Retrieval quality
 
 From `apps/api`, run `python -m pytest -q -s tests/test_retrieval_quality.py` in the

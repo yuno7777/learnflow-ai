@@ -36,6 +36,7 @@ from sqlalchemy import Integer, cast, func, select
 
 from ..deps import RepoDep, SessionDep, require
 from ..models import (
+    Assessment,
     Course,
     Document,
     DocumentStatus,
@@ -98,39 +99,57 @@ async def overview(
     start, end = _window(date_from, date_to)
     active_cutoff = datetime.now(UTC) - timedelta(days=ACTIVE_WINDOW_DAYS)
 
-    # 1. Learner Counts
+    # Workspace is the learner's team, even for courses shared across teams.
     learner_where = [Learner.organization_id == org]
     if workspace_id:
         learner_where.append(Learner.workspace_id == workspace_id)
 
-    total_learners = await session.scalar(
-        select(func.count()).select_from(Learner).where(*learner_where)
+    enrollment_scope = (
+        select(Enrollment.learner_id, Enrollment.completed_at, Enrollment.progress)
+        .join(Course, Course.id == Enrollment.course_id)
+        .where(Enrollment.organization_id == org, Course.organization_id == org)
     )
-    active_learners = await session.scalar(
-        select(func.count())
-        .select_from(Learner)
-        .where(*learner_where, Learner.last_active_at >= active_cutoff)
-    )
-
-    # 2. Enrollment and Completion Rates
-    enrollment_where = [Enrollment.organization_id == org]
     if course_id:
-        enrollment_where.append(Enrollment.course_id == course_id)
-    enrollments = await session.scalar(
-        select(func.count()).select_from(Enrollment).where(*enrollment_where)
-    )
-    completions = await session.scalar(
-        select(func.count())
-        .select_from(Enrollment)
-        .where(*enrollment_where, Enrollment.completed_at.is_not(None))
-    )
+        enrollment_scope = enrollment_scope.where(Enrollment.course_id == course_id)
+    scoped = enrollment_scope.subquery()
+    unfinished = scoped.c.completed_at.is_(None)
+    inactive = Learner.last_active_at.is_(None) | (Learner.last_active_at < active_cutoff)
+    # Keep unassigned learners only in the all-courses view. Distinct counts avoid
+    # counting a learner twice when they have multiple unfinished courses.
+    learners = func.count(Learner.id.distinct())
+    total_learners, active_learners, enrollments, completions, started, quiet = (
+        await session.execute(
+            select(
+                learners,
+                learners.filter(Learner.last_active_at >= active_cutoff),
+                func.count(scoped.c.learner_id),
+                func.count(scoped.c.completed_at),
+                func.count(scoped.c.learner_id).filter(unfinished, scoped.c.progress > 0),
+                learners.filter(scoped.c.learner_id.is_not(None), unfinished, inactive),
+            )
+            .select_from(Learner)
+            .join(scoped, scoped.c.learner_id == Learner.id, isouter=course_id is None)
+            .where(*learner_where)
+        )
+    ).one()
 
-    # 3. Assessment & Ticket Aggregates
-    avg_score = await session.scalar(
-        select(func.avg(Submission.auto_score)).where(
-            Submission.organization_id == org, Submission.auto_score.is_not(None)
+    # Keep submission weighting independent of the number of enrolled courses.
+    scores = (
+        select(func.avg(Submission.auto_score))
+        .join(Learner, Learner.id == Submission.learner_id)
+        .join(Assessment, Assessment.id == Submission.assessment_id)
+        .where(
+            Submission.organization_id == org,
+            Assessment.organization_id == org,
+            *learner_where,
         )
     )
+    if course_id:
+        scores = scores.where(
+            Assessment.course_id == course_id,
+            Learner.id.in_(select(scoped.c.learner_id)),
+        )
+    avg_score = await session.scalar(scores)
     open_tickets = await session.scalar(
         select(func.count())
         .select_from(SupportTicket)
@@ -202,6 +221,11 @@ async def overview(
     return OverviewMetrics(
         total_learners=int(total_learners or 0),
         active_learners=int(active_learners or 0),
+        enrollment_count=enrollments,
+        completed_count=completions,
+        in_progress_count=started,
+        not_started_count=enrollments - completions - started,
+        inactive_count=quiet,
         course_completion_rate=round((completions or 0) / enrollments, 4) if enrollments else 0.0,
         average_assessment_score=round(float(avg_score), 2) if avg_score is not None else None,
         open_support_tickets=int(open_tickets or 0),
@@ -230,50 +254,33 @@ async def timeseries(
 ) -> Timeseries:
     """Returns daily time-series points for historical trend charting."""
     org = repo.organization_id
-    start = datetime.now(UTC) - timedelta(days=days)
+    end = datetime.now(UTC)
+    start = end.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=days - 1)
+    aggregates: dict[str, tuple[Any, Any]] = {
+        "ai_requests": (LLMCall, func.count(LLMCall.id)),
+        "cost": (LLMCall, func.sum(LLMCall.estimated_cost_usd)),
+        "tokens": (LLMCall, func.sum(LLMCall.input_tokens + LLMCall.output_tokens)),
+        "executions": (WorkflowExecution, func.count(WorkflowExecution.id)),
+        "submissions": (Submission, func.count(Submission.id)),
+    }
+    model, aggregate = aggregates[metric]
+    filters = [model.organization_id == org, model.created_at.between(start, end)]
+    if model is LLMCall and exclude_demo:
+        filters.append(LLMCall.is_demo_data.is_(False))
 
-    if metric in ("ai_requests", "cost", "tokens"):
-        aggregates: dict[str, Any] = {
-            "ai_requests": func.count(LLMCall.id),
-            "cost": func.coalesce(func.sum(LLMCall.estimated_cost_usd), 0),
-            "tokens": func.coalesce(func.sum(LLMCall.input_tokens + LLMCall.output_tokens), 0),
-        }
-        value = aggregates[metric]
-        series_filters = [LLMCall.organization_id == org, LLMCall.created_at >= start]
-        if exclude_demo:
-            series_filters.append(LLMCall.is_demo_data.is_(False))
-        stmt = (
-            select(func.date(LLMCall.created_at), value)
-            .where(*series_filters)
-            .group_by(func.date(LLMCall.created_at))
-            .order_by(func.date(LLMCall.created_at))
-        )
-    elif metric == "executions":
-        stmt = (
-            select(func.date(WorkflowExecution.created_at), func.count(WorkflowExecution.id))
-            .where(WorkflowExecution.organization_id == org, WorkflowExecution.created_at >= start)
-            .group_by(func.date(WorkflowExecution.created_at))
-            .order_by(func.date(WorkflowExecution.created_at))
-        )
-    else:
-        stmt = (
-            select(func.date(Submission.created_at), func.count(Submission.id))
-            .where(Submission.organization_id == org, Submission.created_at >= start)
-            .group_by(func.date(Submission.created_at))
-            .order_by(func.date(Submission.created_at))
-        )
-
-    rows = (await session.execute(stmt)).all()
-    return Timeseries(
-        metric=metric,
-        points=[
-            TimeseriesPoint(
-                date=day if not isinstance(day, str) else datetime.fromisoformat(day).date(),
-                value=float(value or 0),
-            )
-            for day, value in rows
-        ],
-    )
+    # PostgreSQL otherwise casts timestamps to dates in the connection's time zone.
+    stamp = model.created_at
+    if session.get_bind().dialect.name == "postgresql":
+        stamp = func.timezone("UTC", stamp)
+    bucket = func.date(stamp)
+    rows = await session.execute(select(bucket, aggregate).where(*filters).group_by(bucket))
+    totals = {str(day): float(value or 0) for day, value in rows}
+    points = []
+    if totals:
+        for offset in range(days):
+            day = start.date() + timedelta(days=offset)
+            points.append(TimeseriesPoint(date=day, value=totals.get(day.isoformat(), 0)))
+    return Timeseries(metric=metric, points=points)
 
 
 @router.get("/usage", response_model=UsageSummary, summary="AI usage and cost breakdown")

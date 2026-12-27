@@ -93,6 +93,9 @@ function CourseReader({ id, lessonId }: { id: string; lessonId: string | null })
 
   const data = course.data;
   const totalLessons = data.modules.reduce((n, m) => n + m.lessons.length, 0);
+  const eligible = enrollment?.status === "completed" && enrollment.completed_at &&
+    enrollment.progress === 1 && totalLessons > 0 && completed.size === totalLessons &&
+    data.modules.every((module) => module.lessons.every((lesson) => completed.has(lesson.id)));
 
   return (
     <>
@@ -110,9 +113,17 @@ function CourseReader({ id, lessonId }: { id: string; lessonId: string | null })
             <span className="text-muted-foreground">
               {completed.size} of {totalLessons} lessons complete
             </span>
-            {enrollment?.completed_at && <Badge tone="success">completed</Badge>}
+            {eligible && <Badge tone="success">completed</Badge>}
           </div>
           <Progress value={enrollment?.progress ?? 0} label="course progress" />
+          {eligible && (
+            <Link
+              href={`/learn/courses/${id}/certificate`}
+              className="inline-flex rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:bg-primary/90"
+            >
+              View certificate
+            </Link>
+          )}
         </CardContent>
       </Card>
 

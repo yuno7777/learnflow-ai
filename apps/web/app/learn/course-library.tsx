@@ -6,21 +6,17 @@ import * as React from "react";
 import { Button, Card, Input, Progress, cn } from "@/components/ui";
 import { api } from "@/lib/api";
 import { percent } from "@/lib/format";
-import type { CourseDetail, Enrollment } from "@/lib/types";
+import type { CourseDetail, Enrollment, Lesson } from "@/lib/types";
+
+import { LearningPath, type PathAssessment } from "./learning-path";
 
 function status(course: Enrollment) {
   if (course.completed_at || course.status === "completed" || course.progress >= 1) return "Completed";
   return course.progress > 0 ? "In progress" : "Not started";
 }
 
-function NextLesson({ course }: { course: Enrollment }) {
-  const { data } = useQuery({
-    queryKey: ["course", course.course_id],
-    queryFn: () => api.get<CourseDetail>(`/api/v1/courses/${course.course_id}`),
-  });
-  const completed = new Set(course.completed_lesson_ids);
-  const lessons = data?.modules.flatMap((module) => module.lessons) ?? [];
-  const next = lessons.find((lesson) => !completed.has(lesson.id));
+function NextLesson({ course, remaining, total }: { course: Enrollment; remaining: Lesson[]; total: number }) {
+  const next = remaining[0];
   const path = `/learn/courses/${course.course_id}`;
   const started = course.progress > 0;
 
@@ -57,9 +53,9 @@ function NextLesson({ course }: { course: Enrollment }) {
             {percent(course.progress, 0)}<span className="sr-only"> complete</span>
           </span>
         </div>
-        {lessons.length > 0 && (
+        {total > 0 && (
           <p className="mt-2 text-xs text-muted-foreground">
-            {lessons.filter((lesson) => completed.has(lesson.id)).length} of {lessons.length} lessons
+            {total - remaining.length} of {total} lessons
           </p>
         )}
       </div>
@@ -67,11 +63,19 @@ function NextLesson({ course }: { course: Enrollment }) {
   );
 }
 
-export function CourseLibrary({ courses }: { courses: Enrollment[] }) {
+export function CourseLibrary({ courses, quizzes }: { courses: Enrollment[]; quizzes: PathAssessment[] }) {
   const [filter, setFilter] = React.useState("All");
   const [search, setSearch] = React.useState("");
   const pending = courses.filter((course) => status(course) !== "Completed");
   const next = pending.sort((a, b) => b.progress - a.progress)[0];
+  const { data } = useQuery({
+    queryKey: ["course", next?.course_id],
+    enabled: Boolean(next),
+    queryFn: () => api.get<CourseDetail>(`/api/v1/courses/${next.course_id}`),
+  });
+  const completed = new Set(next?.completed_lesson_ids);
+  const lessons = data?.modules.flatMap((module) => module.lessons) ?? [];
+  const remaining = lessons.filter((lesson) => !completed.has(lesson.id));
   const visible = courses.filter((course) =>
     (filter === "All" || status(course) === filter) &&
     (course.course_title ?? "Course").toLowerCase().includes(search.trim().toLowerCase()),
@@ -80,7 +84,7 @@ export function CourseLibrary({ courses }: { courses: Enrollment[] }) {
   return (
     <>
       {next ? (
-        <NextLesson course={next} />
+        <NextLesson course={next} remaining={remaining} total={lessons.length} />
       ) : (
         <div className="flex items-center gap-3 rounded-xl border border-success/25 bg-success/5 p-5">
           <CheckCircle2 aria-hidden className="shrink-0 text-success" />
@@ -90,6 +94,7 @@ export function CourseLibrary({ courses }: { courses: Enrollment[] }) {
           </div>
         </div>
       )}
+      <LearningPath pending={pending} quizzes={quizzes} upcoming={remaining.slice(1, 3)} />
       {(courses.length > 1 || !next) && (
         <section aria-labelledby="courses-heading" className="mt-7 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">

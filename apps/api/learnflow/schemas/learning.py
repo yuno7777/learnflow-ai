@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, Field
@@ -131,6 +131,16 @@ class AssessmentOut(ORMModel):
     model_used: str | None
     validation_report: dict[str, Any]
     created_at: datetime
+
+
+class PathAttempt(BaseModel):
+    status: Literal["passed", "retry", "pending", "unavailable"]
+    percent: float | None
+    topic: str | None
+
+
+class AssessmentListItem(AssessmentOut):
+    latest_attempt: PathAttempt | None = None
 
 
 class AssessmentDetail(AssessmentOut):

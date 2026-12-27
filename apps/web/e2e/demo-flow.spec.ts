@@ -29,6 +29,44 @@ test("dashboard shows real seeded metrics", async ({ page }) => {
   await expect(learners.getByText(/^[1-9][\d,]*$/)).toBeVisible();
 });
 
+test("overview scopes learning separately and exports daily activity", async ({ page }, testInfo) => {
+  const main = page.getByRole("main");
+  const course = main.getByLabel("Course", { exact: true });
+  const total = main.getByText(/of [\d,]+ enrollments complete/);
+  await expect(total).toBeVisible();
+  const original = await total.innerText();
+  await course.selectOption({ label: "Customer Support Excellence" });
+  await expect(main.getByText("No enrollments in this selection")).toBeVisible();
+  await course.selectOption({ label: "Remote Work Essentials" });
+  await expect(total).toBeVisible();
+  await expect(total).not.toHaveText(original);
+  await main.getByRole("button", { name: "Clear filters" }).click();
+  await expect(total).toHaveText(original);
+  await main.getByLabel("Daily metric").selectOption("cost");
+  await main.getByLabel("Date range").selectOption("7");
+  const csv = main.getByRole("link", { name: "Download CSV" });
+  await expect(csv).toHaveAttribute("download", "cost-7d.csv");
+  const rows = decodeURIComponent((await csv.getAttribute("href"))!.split(",")[1]).trim().split("\r\n");
+  expect(rows[0]).toBe("date,cost");
+  expect(rows).toHaveLength(8);
+  for (const width of [1440, 768, 360]) {
+    await page.setViewportSize({ width, height: 960 });
+    for (const theme of ["light", "dark"]) {
+      const toggle = page.getByRole("button", { name: `Switch to ${theme} theme` });
+      if (await toggle.isVisible()) await toggle.click();
+      await expect.poll(() => page.evaluate(() => document.documentElement.classList.contains("dark"))).toBe(theme === "dark");
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      await page.screenshot({ path: testInfo.outputPath(`overview-${width}-${theme}.png`), animations: "disabled" });
+    }
+  }
+  const menu = page.getByRole("button", { name: "Toggle navigation" });
+  await menu.click();
+  await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeFocused();
+  await expect(page.getByRole("navigation", { name: "Main" })).toBeHidden();
+});
+
 test("knowledge base answers are cited", async ({ page }) => {
   await page.goto("/dashboard/assistant");
   await page

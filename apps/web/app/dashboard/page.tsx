@@ -41,6 +41,16 @@ import type {
   Workspace,
 } from "@/lib/types";
 
+import { LearningSnapshot, dailyCsv, rangeStart } from "./learning-snapshot";
+
+const metrics = {
+  submissions: "Assessment submissions",
+  ai_requests: "AI requests",
+  tokens: "Tokens used",
+  cost: "Model cost (USD)",
+  executions: "Workflow runs",
+};
+
 const RANGES = [
   { days: 7, label: "Last 7 days" },
   { days: 30, label: "Last 30 days" },
@@ -50,6 +60,7 @@ const RANGES = [
 export default function DashboardPage() {
   // The overview endpoint already accepts these; the page used to ignore them and always
   // report an unfiltered last-30-days.
+  const [metric, setMetric] = React.useState<keyof typeof metrics>("submissions");
   const [days, setDays] = React.useState(30);
   const [workspaceId, setWorkspaceId] = React.useState("");
   const [courseId, setCourseId] = React.useState("");
@@ -67,15 +78,15 @@ export default function DashboardPage() {
     queryKey: ["analytics", "overview", days, workspaceId, courseId],
     queryFn: () =>
       api.get<Overview>("/api/v1/analytics/overview", {
-        date_from: new Date(Date.now() - days * 86_400_000).toISOString(),
+        date_from: rangeStart(days),
         workspace_id: workspaceId || undefined,
         course_id: courseId || undefined,
       }),
   });
   const series = useQuery({
-    queryKey: ["analytics", "timeseries", "ai_requests", days],
+    queryKey: ["analytics", "timeseries", metric, days],
     queryFn: () =>
-      api.get<Timeseries>("/api/v1/analytics/timeseries", { metric: "ai_requests", days }),
+      api.get<Timeseries>("/api/v1/analytics/timeseries", { metric, days }),
   });
   const executions = useQuery({
     queryKey: ["executions", "recent"],
@@ -91,96 +102,55 @@ export default function DashboardPage() {
 
   return (
     <>
-      <PageHeader
-        title="Overview"
-        description="Live figures for this organization. Empty values mean no data yet, not a broken widget."
-        actions={
-          <div className="flex flex-wrap items-center gap-2">
-            <Select
-              aria-label="Date range"
-              value={days}
-              onChange={(event) => setDays(Number(event.target.value))}
-            >
-              {RANGES.map((range) => (
-                <option key={range.days} value={range.days}>
-                  {range.label}
-                </option>
-              ))}
-            </Select>
-            <Select
-              aria-label="Workspace"
-              value={workspaceId}
-              onChange={(event) => setWorkspaceId(event.target.value)}
-            >
+      <PageHeader title="Overview" description="Track learning progress and organization activity." />
+      <section aria-labelledby="learning-heading">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+          <h2 id="learning-heading" className="font-semibold">Learning progress</h2>
+          <div className="flex w-full min-w-0 flex-wrap items-center gap-2 sm:w-auto">
+            <Select aria-label="Workspace" className="min-w-0 flex-1 sm:max-w-48"
+              value={workspaceId} onChange={(event) => setWorkspaceId(event.target.value)}>
               <option value="">All workspaces</option>
               {workspaces.data?.items.map((workspace) => (
-                <option key={workspace.id} value={workspace.id}>
-                  {workspace.name}
-                </option>
+                <option key={workspace.id} value={workspace.id}>{workspace.name}</option>
               ))}
             </Select>
-            <Select
-              aria-label="Course"
-              value={courseId}
-              onChange={(event) => setCourseId(event.target.value)}
-            >
+            <Select aria-label="Course" className="min-w-0 flex-1 sm:max-w-64"
+              value={courseId} onChange={(event) => setCourseId(event.target.value)}>
               <option value="">All courses</option>
               {courses.data?.items.map((course) => (
-                <option key={course.id} value={course.id}>
-                  {course.title}
-                </option>
+                <option key={course.id} value={course.id}>{course.title}</option>
               ))}
             </Select>
+            {(workspaceId || courseId) && (
+              <button type="button" className="text-xs font-medium text-primary hover:underline"
+                onClick={() => { setWorkspaceId(""); setCourseId(""); }}>
+                Clear filters
+              </button>
+            )}
           </div>
-        }
-      />
-
-      {overview.data?.includes_demo_data && (
-        <div className="mb-3 rounded-lg border border-warning/30 bg-warning/5 px-3 py-2">
-          <p className="text-2xs text-warning">
-            AI usage and cost below include seeded demo history.{" "}
-            <Link href="/dashboard/usage" className="underline">
-              Filter to real calls only
-            </Link>
-            .
-          </p>
         </div>
-      )}
+        {overview.error ? (
+          <ErrorState error={overview.error} retry={() => overview.refetch()} />
+        ) : data ? <LearningSnapshot data={data} /> : <Skeleton className="h-36" />}
+      </section>
 
-      {overview.error ? (
-        <ErrorState error={overview.error} retry={() => overview.refetch()} />
-      ) : (
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <Metric
-            label="Learners"
-            value={number(data?.total_learners)}
-            hint={`${number(data?.active_learners)} active in 14 days`}
-            loading={overview.isLoading}
-          />
-          <Metric
-            label="Completion rate"
-            value={percent(data?.course_completion_rate)}
-            hint="Enrolments finished"
-            loading={overview.isLoading}
-          />
-          <Metric
-            label="Avg assessment score"
-            value={data?.average_assessment_score != null ? `${data.average_assessment_score}%` : "—"}
-            hint="Across graded submissions"
-            loading={overview.isLoading}
-          />
-          <Metric
-            label="Open tickets"
-            value={number(data?.open_support_tickets)}
-            hint="Not resolved or closed"
-            loading={overview.isLoading}
-          />
-          <Metric
-            label="Documents indexed"
-            value={number(data?.documents_indexed)}
-            hint="Searchable in the knowledge base"
-            loading={overview.isLoading}
-          />
+      <div className="mb-3 mt-7 flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 className="font-semibold">Organization activity</h2>
+          <p className="text-xs text-muted-foreground">Across all workspaces and courses</p>
+        </div>
+        <Select aria-label="Date range" value={days} onChange={(event) => setDays(Number(event.target.value))}>
+          {RANGES.map((range) => <option key={range.days} value={range.days}>{range.label}</option>)}
+        </Select>
+      </div>
+      {data?.includes_demo_data && (
+        <p className="mb-3 text-xs text-muted-foreground">
+          AI usage includes demo history. <Link href="/dashboard/usage" className="text-primary hover:underline">Review usage</Link>
+        </p>
+      )}
+      {!overview.error && (
+        <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+          <Metric label="Open tickets" value={number(data?.open_support_tickets)} hint="Currently unresolved" loading={overview.isLoading} />
           <Metric
             label={`AI requests (${days}d)`}
             value={compactNumber(data?.ai_requests)}
@@ -206,21 +176,31 @@ export default function DashboardPage() {
 
       <div className="mt-4 grid gap-4 lg:grid-cols-3">
         <Card className="lg:col-span-2">
-          <CardHeader>
-            <CardTitle>AI requests, last {days} days</CardTitle>
+          <CardHeader className="flex-row flex-wrap items-center justify-between gap-2">
+            <Select aria-label="Daily metric" className="max-w-full" value={metric}
+              onChange={(event) => setMetric(event.target.value as keyof typeof metrics)}>
+              {Object.entries(metrics).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+            </Select>
+            {series.data?.points.length ? (
+              <a className="text-xs font-medium text-primary hover:underline"
+                download={`${metric}-${days}d.csv`}
+                href={`data:text/csv;charset=utf-8,${encodeURIComponent(dailyCsv(metric, series.data.points))}`}>
+                Download CSV
+              </a>
+            ) : null}
           </CardHeader>
           <CardContent>
-            {series.isLoading ? (
+            {series.error ? <ErrorState error={series.error} retry={() => series.refetch()} /> : series.isLoading ? (
               <Skeleton className="h-56" />
             ) : !series.data?.points.length ? (
               <EmptyState
-                title="No AI activity yet"
-                description="Ask the assistant a question or generate a course to start recording usage."
+                title="No activity in this period"
+                description="Try another metric or a longer date range."
               />
             ) : (
               <div className="h-56">
                 <ResponsiveContainer width="100%" height="100%">
-                  <AreaChart data={series.data.points} margin={{ top: 4, right: 8, bottom: 0, left: -20 }}>
+                  <AreaChart accessibilityLayer data={series.data.points} margin={{ top: 4, right: 8, bottom: 0, left: -20 }}>
                     <defs>
                       <linearGradient id="requests" x1="0" y1="0" x2="0" y2="1">
                         <stop offset="0%" stopColor="hsl(var(--primary))" stopOpacity={0.35} />
@@ -234,8 +214,9 @@ export default function DashboardPage() {
                       stroke="hsl(var(--muted-foreground))"
                       tickFormatter={(value: string) => value.slice(5)}
                     />
-                    <YAxis tick={{ fontSize: 10 }} stroke="hsl(var(--muted-foreground))" allowDecimals={false} />
+                    <YAxis tick={{ fontSize: 10 }} stroke="hsl(var(--muted-foreground))" allowDecimals={metric === "cost"} />
                     <Tooltip
+                      formatter={(value) => metric === "cost" ? currency(Number(value), 6) : number(Number(value))}
                       contentStyle={{
                         background: "hsl(var(--card))",
                         border: "1px solid hsl(var(--border))",
@@ -244,9 +225,9 @@ export default function DashboardPage() {
                       }}
                     />
                     <Area
-                      type="monotone"
+                      type="linear"
                       dataKey="value"
-                      name="requests"
+                      name={metrics[metric]}
                       stroke="hsl(var(--primary))"
                       fill="url(#requests)"
                       strokeWidth={2}
@@ -260,12 +241,15 @@ export default function DashboardPage() {
 
         <Card>
           <CardHeader>
-            <CardTitle>Latency</CardTitle>
+            <CardTitle>Response times</CardTitle>
           </CardHeader>
           <CardContent className="space-y-3">
-            <LatencyRow label="LLM response" value={data?.llm_response_latency_ms} />
-            <LatencyRow label="RAG answer" value={data?.rag_retrieval_latency_ms} />
+            <LatencyRow label="Model response" value={data?.llm_response_latency_ms} />
+            <LatencyRow label="Knowledge search" value={data?.rag_retrieval_latency_ms} />
             <LatencyRow label="Workflow run" value={data?.average_workflow_duration_ms} />
+            <Link className="flex items-center justify-between border-t border-border pt-3 text-sm text-primary hover:underline" href="/dashboard/documents">
+              Indexed documents <span>{number(data?.documents_indexed)}</span>
+            </Link>
             <p className="pt-2 text-2xs text-muted-foreground">
               Averages over the last {days} days of recorded calls.
             </p>
