@@ -29,6 +29,8 @@ async def main() -> None:
         session.add(
             Organization(id=tenant_id, name="S3 migration smoke", slug=f"s3-{tenant_id.hex}")
         )
+        # These fixtures use raw foreign keys, so insert each parent before its child.
+        await session.flush()
         session.add(
             KnowledgeBase(
                 id=knowledge_base_id,
@@ -39,6 +41,7 @@ async def main() -> None:
                 chunk_overlap_tokens=100,
             )
         )
+        await session.flush()
         session.add(
             Document(
                 id=document_id,
