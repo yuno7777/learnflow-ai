@@ -63,3 +63,19 @@ reserved. Use suspension for reversible changes. Monitor `scim.create`,
 `scim.update` and `scim.delete` audit events and investigate conflicts before
 retrying. Removing client credentials prevents new sign-ins but does not revoke
 existing sessions. Suspend learners before retiring the integration.
+
+## Local interoperability check
+
+With Docker, OpenSSL 3 and the API development dependencies available, run
+`python -m pytest -q tests/keycloak_live.py --tb=short --show-capture=no`
+from `apps/api`. CI runs this separately from the unit suite. The first run
+downloads a digest-pinned Keycloak image. The test creates a temporary realm
+on a random loopback HTTPS port and trusts its short-lived certificate only
+within the test process.
+
+The test submits the provider login form, exchanges a real authorization code
+through the API, and verifies learner access, callback replay rejection and
+suspension during a second login. It also checks both existing session tokens.
+It uses a temporary SQLite database and sends SCIM requests directly. Validate
+the actual directory connector, subject mapping and provider MFA separately
+before enabling access for learners.
