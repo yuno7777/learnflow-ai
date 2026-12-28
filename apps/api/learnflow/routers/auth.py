@@ -60,7 +60,7 @@ from ..security import (
     sha256_hex,
     verify_password,
 )
-from ..services import audit
+from ..services import audit, mfa
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -95,12 +95,15 @@ async def _issue(
 ) -> TokenPair:
     """Issues an access JWT and records a hashed single-use refresh token."""
     organization_id, role = membership.organization_id, membership.role
-    access, expires_in = create_access_token(user.id, organization_id, role.value)
+    access, expires_in = create_access_token(
+        user.id, organization_id, role.value, user.session_version
+    )
     raw_refresh, token_hash, expires_at = create_refresh_token()
     session.add(
         RefreshToken(
             user_id=user.id,
             membership_id=membership.id,
+            session_version=user.session_version,
             token_hash=token_hash,
             expires_at=expires_at,
             user_agent=request.headers.get("user-agent", "")[:300],
@@ -195,6 +198,9 @@ async def login(body: LoginRequest, session: SessionDep, request: Request) -> To
     if body.organization_id and chosen.organization_id != body.organization_id:
         raise Unauthorized("You are not a member of that organization")
 
+    if user.mfa_state is not None:
+        await mfa.verify(session, user, body.code)
+
     await audit.record(
         session,
         None,
@@ -227,7 +233,7 @@ async def refresh(body: RefreshRequest, session: SessionDep, request: Request) -
     if record is None:
         raise Unauthorized("Refresh token is invalid or expired")
     user = await session.get(User, record.user_id)
-    if user is None or not user.is_active:
+    if user is None or not user.is_active or user.session_version != record.session_version:
         raise Unauthorized("Account is disabled")
     membership = await session.scalar(
         select(OrganizationMember).where(

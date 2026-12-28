@@ -1,5 +1,35 @@
 # Security
 
+## Authenticator sign-in
+
+Apply migration `0008` and upgrade every API replica before making enrollment
+available. Older API versions do not enforce the second factor. Keep enrollment
+off during a mixed-version rollout. Generate a dedicated key with
+`python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`
+in a private terminal. Save it in a secret manager and inject it as
+`MFA_ENCRYPTION_KEY` on every API replica. Back it up separately from the database.
+Never put the key in source control. Keep clocks synchronized.
+
+In **Account security**, enter your password, scan the locally generated QR
+code or enter the setup key into a TOTP app, then confirm with a six-digit code
+within five minutes. Store all eight recovery codes separately. They appear once.
+Enabling or disabling verification invalidates existing access and refresh tokens
+across all organizations. Active requests may still finish. API keys are separate.
+
+When login returns HTTP 403 with `mfa_required`, submit the credentials again with
+`code` set to a fresh authenticator code or unused recovery code. A code already
+used for enrollment cannot be reused for sign-in. Verification accepts one adjacent
+30-second step in either direction. Each account gets five attempts per fixed
+five-minute window, reset after success. To replace a lost device, sign in with
+one recovery code, disable verification with your password and another unused
+code, then enroll again. Retain at least two codes for this procedure.
+
+The database stores encrypted authenticator state including recovery-code hashes.
+Without the original key, existing factors cannot be verified, even with a
+recovery code. Restore that key before resuming service. There is no administrator
+bypass. Do not roll back to an API version without MFA while anyone is enrolled.
+The schema downgrade refuses to remove active factors and revokes refresh tokens.
+
 ## Authentication flow
 
 ```
@@ -133,7 +163,7 @@ submission, evaluation review, workflow create, trigger and retry, API key creat
 
 Honest list of what is not implemented:
 
-- No MFA, no SSO/SAML/OIDC, no password reset flow (there is no mail server in the base setup;
+- No SSO/SAML/OIDC, no password reset flow (there is no mail server in the base setup;
   new members get an explicitly-set initial password).
 - Legacy API keys with `read` or `write` retain broad organization access. Prefer
   [specific permissions](api.md#integration-permissions) and rotate existing keys.

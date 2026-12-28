@@ -144,6 +144,8 @@ async def _principal_from_jwt(
     user = await session.get(User, uuid.UUID(payload["sub"]))
     if user is None or not user.is_active:
         raise Unauthorized("User is inactive or missing")
+    if payload.get("sv") != user.session_version:
+        raise Unauthorized("Please sign in again")
 
     # Determine which organization context the user wants to act on
     org_id = requested_org or (uuid.UUID(payload["org"]) if payload.get("org") else None)

@@ -37,7 +37,9 @@
 
 ## Security
 
-- No MFA, no SSO (SAML/OIDC), no password reset flow — there is no mail server in the base
+- [Authenticator MFA](security.md) is optional. Organization-wide enforcement and
+  automated lost-device recovery are unavailable.
+- No SSO (SAML/OIDC), no password reset flow — there is no mail server in the base
   setup, so new members get an explicitly-set initial password.
 - [Specific integration permissions](api.md#integration-permissions) cover selected routes.
   Job and document grants cover all corresponding records in the organization.

@@ -105,6 +105,9 @@ export default function LearnLayout({ children }: { children: React.ReactNode })
           children
         )}
       </main>
+      <footer className="mx-auto max-w-4xl px-4 pb-8 text-xs">
+        <Link href="/account/security" className="text-primary hover:underline">Account security</Link>
+      </footer>
     </div>
   );
 }
