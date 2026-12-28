@@ -142,6 +142,11 @@ class Settings(BaseSettings):
     s3_access_key_id: str | None = None
     s3_secret_access_key: str | None = None
     max_upload_bytes: int = 25 * 1024 * 1024  # 25 MB max upload file size
+    upload_quota_bytes: int = Field(default=0, ge=0)
+    clamav_enabled: bool = False
+    clamav_host: str = Field(default="127.0.0.1", min_length=1)
+    clamav_port: int = Field(default=3310, ge=1, le=65535)
+    clamav_timeout_seconds: float = Field(default=15, gt=0, le=120)
     ocr_enabled: bool = False
     ocr_max_pages: int = Field(default=12, ge=1, le=100)
     ocr_timeout_seconds: int = Field(default=60, ge=1, le=300)

@@ -50,7 +50,7 @@ from ..schemas.knowledge import (
     KnowledgeBaseOut,
     PipelineRunOut,
 )
-from ..services import audit, jobs, uploads
+from ..services import audit, jobs, upload_controls, uploads
 
 router = APIRouter(prefix="/knowledge-bases", tags=["knowledge"])
 documents_router = APIRouter(prefix="/documents", tags=["documents"])
@@ -117,9 +117,10 @@ async def delete_kb(
 ) -> None:
     """Deletes a knowledge base, its documents, and purges all vectors from ChromaDB."""
     kb = await repo.get(KnowledgeBase, kb_id)
-    docs, _ = await repo.list(Document, where=[Document.knowledge_base_id == kb.id], limit=100)
+    docs = await session.scalars(repo.select(Document).where(Document.knowledge_base_id == kb.id))
     for document in docs:
         await delete_document_vectors(document)
+        await uploads.delete_upload(document.storage_path)
     await repo.delete(kb)
     await audit.record(
         session, principal, "knowledge_base.delete", "knowledge_base", str(kb_id), request=request
@@ -179,6 +180,8 @@ async def upload_document(
         file.filename or "upload", file.content_type or "", data, settings.max_upload_bytes
     )
     digest = extract_mod.checksum(data)
+    await upload_controls.scan_upload(data)
+    await upload_controls.enforce_upload_quota(session, repo.organization_id, len(data))
 
     # 2. Check for duplicate file checksums in the knowledge base
     duplicate = await session.scalar(

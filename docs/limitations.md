@@ -3,11 +3,12 @@
 ## Scale and operations
 
 - **Single-node datastores.** Postgres, Redis and Chroma each run as one instance with a
-  volume. No replication, no failover, no backup automation. Production means managed
+  volume. [Backup verification](backup.md) covers PostgreSQL and local originals.
+  Operators must schedule backups and provide replication and failover. Consider managed
   Postgres, Redis with persistence and failover, and a hosted vector store.
 - **Original file storage.** Filesystem deployments need a shared volume for the API and
   workers. [S3-compatible storage and migration](environment.md) are available. Operators
-  still need to manage retention, scanning, quotas and cleanup of retained copies.
+  must configure [scanning and quotas](upload-controls.md), retention and cleanup of retained copies.
 - **Rate limiting is a fixed window** in Redis, not a sliding window or token bucket, so a
   burst can straddle the boundary. Marked in the code with a `ponytail:` comment.
 - **No distributed tracing.** Structured logs carry a request id, and every LLM call and audit
@@ -40,7 +41,7 @@
   setup, so new members get an explicitly-set initial password.
 - **API key scopes are broad.** `read` covers GET/HEAD/OPTIONS and `write` covers other
   methods. Read-only POST endpoints require `write`. Resource-level scopes remain future work.
-- No virus scanning on uploads.
+- ClamAV scanning is opt-in and requires a separate private daemon. Existing files are not rescanned.
 - No field-level encryption at rest; delegated to disk or database encryption.
 - No per-tenant encryption keys, no data residency controls.
 
@@ -65,7 +66,8 @@
   self-scoping, ingestion, RAG, generation, validation, evaluation, workflows, webhooks,
   seeding and analytics.
 - **Playwright tests are opt-in** (`E2E_RUN=1`) because they need a running, seeded stack.
-- **No load testing.** Behaviour under concurrent ingestion of large PDFs is unmeasured.
+- [Local load tests](load-testing.md) cover health and authenticated reads. Concurrent
+  ingestion of large PDFs and production capacity remain unmeasured.
 - **The vector store is exercised in-memory in tests**, not against real Chroma. The adapter
   boundary is thin, but it is a real gap.
 
