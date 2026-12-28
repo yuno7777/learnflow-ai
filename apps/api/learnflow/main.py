@@ -42,6 +42,7 @@ from .db import dispose_engine
 from .errors import install_error_handlers
 from .logging import configure_logging, get_logger
 from .middleware import RateLimitMiddleware, RequestContextMiddleware, UnitOfWorkMiddleware
+from .monitoring import metrics
 from .rag.vectorstore import close_vector_store
 from .redis_client import close_redis, get_redis, redis_enabled
 from .routers import api_router
@@ -104,6 +105,7 @@ install_error_handlers(app)
 
 # 5. Mount API Routers
 app.include_router(api_router, prefix=settings.api_v1_prefix)
+app.add_api_route("/metrics", metrics, methods=["GET"], include_in_schema=False)
 
 
 # -----------------------------------------------------------------------------

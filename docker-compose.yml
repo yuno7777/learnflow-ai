@@ -112,7 +112,9 @@ services:
     build:
       context: ./apps/api
       target: base
-    environment: *api-env
+    environment:
+      <<: *api-env
+      METRICS_TOKEN: ${METRICS_TOKEN:-}
     volumes:
       - uploads:/data/uploads
     ports:

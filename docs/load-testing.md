@@ -58,3 +58,18 @@ The defaults are local regression checks. Agree on production budgets separately
 With 20 samples per route, p99 is the maximum. These short runs exercise read
 traffic and exclude document ingestion, generation, failover and network latency
 outside the local host.
+
+## Concurrent PDF ingestion
+
+From `apps/api`, point `DATABASE_URL` at a migrated, disposable PostgreSQL database
+named `learnflow_test` on localhost. Run
+`python -m pytest -q -s tests/postgres_ingestion.py`. This creates persistent test
+records in that database. Discard the database after the run.
+
+The test uploads three generated text PDFs, runs ingestion concurrently and reads
+knowledge base totals during processing. It synchronizes the final indexing stage
+to reproduce competing commits and verifies document and chunk totals. Set
+`LEARNFLOW_LOAD_PAGES=150` for a larger run (default 8, maximum 300 per PDF).
+Elapsed time includes upload and ingestion. The reported slowest read includes
+event loop delays. The test uses in-process HTTP, worker functions, mock embeddings
+and in-memory vectors. It excludes OCR, a remote queue and external model latency.

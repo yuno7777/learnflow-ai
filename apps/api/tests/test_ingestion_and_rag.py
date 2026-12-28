@@ -93,6 +93,19 @@ def test_upload_validation_rejects_mismatched_magic_bytes() -> None:
 
 
 # ------------------------------------------------------------------ pipeline
+async def test_delete_counts_only_indexed_documents_and_remaining_chunks(client, org_a):
+    kb = await _create_kb(client, org_a)
+    indexed = await _upload(client, org_a, kb)
+    await _ingest(indexed, org_a)
+    pending = await _upload(client, org_a, kb, b"Still waiting for ingestion.")
+    for doc, remaining in [(pending, 1), (indexed, 0)]:
+        response = await client.delete(f"/api/v1/documents/{doc['id']}", headers=auth(org_a))
+        assert response.status_code == 204
+        stats = (await client.get(f"/api/v1/knowledge-bases/{kb}", headers=auth(org_a))).json()
+        assert stats["document_count"] == remaining
+        assert bool(stats["chunk_count"]) == bool(remaining)
+
+
 async def test_full_ingestion_pipeline(client: AsyncClient, org_a: dict, vector_store) -> None:
     kb_id = await _create_kb(client, org_a)
     document = await _upload(client, org_a, kb_id)

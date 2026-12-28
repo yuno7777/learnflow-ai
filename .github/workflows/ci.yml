@@ -125,8 +125,11 @@ jobs:
       - name: Run migrations against real Postgres
         run: alembic upgrade head
 
-      - name: Verify competing uploads on PostgreSQL
-        run: python -m pytest -q tests/postgres_quota.py
+      - name: Verify competing uploads and PDF ingestion on PostgreSQL
+        run: python -m pytest -q tests/postgres_quota.py tests/postgres_ingestion.py
+
+      - name: Verify uploads with a disposable ClamAV scanner
+        run: python -m pytest -q tests/clamav_live.py
 
       - name: Exercise local load fixtures and disposable backup restoration
         working-directory: .
