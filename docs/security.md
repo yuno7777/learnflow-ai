@@ -125,9 +125,8 @@ Honest list of what is not implemented:
 
 - No MFA, no SSO/SAML/OIDC, no password reset flow (there is no mail server in the base setup;
   new members get an explicitly-set initial password).
-- API keys require `read` for GET/HEAD/OPTIONS and `write` for other methods, in addition
-  to role permissions. Read-only POST operations also require `write`. Keys with empty scopes
-  cannot make authenticated requests and must be replaced with appropriately scoped keys.
+- Legacy API keys with `read` or `write` retain broad organization access. Prefer
+  [specific permissions](api.md#integration-permissions) and rotate existing keys.
 - No CSRF tokens: the API is token-authenticated with no cookie auth, so there is no ambient
   authority to forge.
 - Rate limiting is per process window in Redis, not a distributed token bucket.

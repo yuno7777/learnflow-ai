@@ -153,15 +153,24 @@ class TicketOut(ORMModel):
     created_at: datetime
 
 
-def _default_api_key_scopes() -> list[Literal["read", "write"]]:
+APIKeyScope = Literal[
+    "read",
+    "write",
+    "documents:read",
+    "documents:upload",
+    "jobs:read",
+    "analytics:overview",
+    "rag:query",
+]
+
+
+def _default_api_key_scopes() -> list[APIKeyScope]:
     return ["read"]
 
 
 class APIKeyCreate(BaseModel):
     name: str = Field(min_length=2, max_length=120)
-    scopes: list[Literal["read", "write"]] = Field(
-        default_factory=_default_api_key_scopes, min_length=1
-    )
+    scopes: list[APIKeyScope] = Field(default_factory=_default_api_key_scopes, min_length=1)
     expires_in_days: int | None = Field(default=None, ge=1, le=3650)
 
 
