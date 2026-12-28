@@ -32,7 +32,7 @@ import uuid
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Request, status
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from ..deps import PrincipalDep, SessionDep
 from ..errors import Conflict, Unauthorized
@@ -43,7 +43,6 @@ from ..models import (
     RefreshToken,
     Role,
     User,
-    as_utc,
 )
 from ..schemas.auth import (
     LoginRequest,
@@ -92,14 +91,16 @@ async def _memberships(session, user: User) -> list[MembershipOut]:
 
 
 async def _issue(
-    session, user: User, organization_id: uuid.UUID, role: Role, request: Request
+    session, user: User, membership: OrganizationMember, request: Request
 ) -> TokenPair:
     """Issues an access JWT and records a hashed single-use refresh token."""
+    organization_id, role = membership.organization_id, membership.role
     access, expires_in = create_access_token(user.id, organization_id, role.value)
     raw_refresh, token_hash, expires_at = create_refresh_token()
     session.add(
         RefreshToken(
             user_id=user.id,
+            membership_id=membership.id,
             token_hash=token_hash,
             expires_at=expires_at,
             user_agent=request.headers.get("user-agent", "")[:300],
@@ -141,9 +142,10 @@ async def register(body: RegisterRequest, session: SessionDep, request: Request)
     organization = Organization(name=body.organization_name, slug=slug)
     session.add_all([user, organization])
     await session.flush()
-    session.add(
-        OrganizationMember(organization_id=organization.id, user_id=user.id, role=Role.org_admin)
+    membership = OrganizationMember(
+        organization_id=organization.id, user_id=user.id, role=Role.org_admin
     )
+    session.add(membership)
     await session.flush()
     await audit.record(
         session,
@@ -155,7 +157,7 @@ async def register(body: RegisterRequest, session: SessionDep, request: Request)
         request=request,
         details={"email": user.email},
     )
-    return await _issue(session, user, organization.id, Role.org_admin, request)
+    return await _issue(session, user, membership, request)
 
 
 @router.post("/login", response_model=TokenPair, summary="Exchange credentials for tokens")
@@ -171,7 +173,9 @@ async def login(body: LoginRequest, session: SessionDep, request: Request) -> To
     memberships = (
         (
             await session.execute(
-                select(OrganizationMember).where(OrganizationMember.user_id == user.id)
+                select(OrganizationMember)
+                .join(Organization, Organization.id == OrganizationMember.organization_id)
+                .where(OrganizationMember.user_id == user.id, Organization.is_active.is_(True))
             )
         )
         .scalars()
@@ -201,29 +205,39 @@ async def login(body: LoginRequest, session: SessionDep, request: Request) -> To
         request=request,
         details={"email": user.email},
     )
-    return await _issue(session, user, chosen.organization_id, chosen.role, request)
+    return await _issue(session, user, chosen, request)
 
 
 @router.post("/refresh", response_model=TokenPair, summary="Rotate a refresh token")
 async def refresh(body: RefreshRequest, session: SessionDep, request: Request) -> TokenPair:
     """Redeems and rotates a refresh token, issuing a new token pair."""
     token_hash = sha256_hex(body.refresh_token)
-    record = await session.scalar(select(RefreshToken).where(RefreshToken.token_hash == token_hash))
     now = datetime.now(UTC)
-    if record is None or record.revoked_at is not None or (as_utc(record.expires_at) or now) < now:
+    record = await session.scalar(
+        update(RefreshToken)
+        .where(
+            RefreshToken.token_hash == token_hash,
+            RefreshToken.revoked_at.is_(None),
+            RefreshToken.expires_at > now,
+            RefreshToken.membership_id.is_not(None),
+        )
+        .values(revoked_at=now)
+        .returning(RefreshToken)
+    )
+    if record is None:
         raise Unauthorized("Refresh token is invalid or expired")
-
-    # Mark current token revoked immediately (single-use rotation)
-    record.revoked_at = now
     user = await session.get(User, record.user_id)
     if user is None or not user.is_active:
         raise Unauthorized("Account is disabled")
     membership = await session.scalar(
-        select(OrganizationMember).where(OrganizationMember.user_id == user.id)
+        select(OrganizationMember).where(
+            OrganizationMember.id == record.membership_id,
+            OrganizationMember.user_id == user.id,
+        )
     )
-    if membership is None:
+    if membership is None or not membership.organization.is_active:
         raise Unauthorized("Account has no organization membership")
-    return await _issue(session, user, membership.organization_id, membership.role, request)
+    return await _issue(session, user, membership, request)
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT, summary="Revoke a refresh token")
