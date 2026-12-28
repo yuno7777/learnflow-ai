@@ -24,8 +24,12 @@ the `LLMProvider` protocol via the central `AIGateway` (`ai/gateway.py`).
 
 from __future__ import annotations
 
+import json
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any, Protocol, runtime_checkable
+
+DeltaHandler = Callable[[str], Awaitable[None]]
 
 
 @dataclass(slots=True)
@@ -43,14 +47,26 @@ class ChatMessage:
     content: str
     tool_call_id: str | None = None
     name: str | None = None
+    tool_calls: list[ToolCall] = field(default_factory=list)
 
-    def to_api(self) -> dict[str, Any]:
+    def to_api(self, *, ollama: bool = False) -> dict[str, Any]:
         """Serializes the message into the standard OpenAI-compatible JSON dict format."""
         msg: dict[str, Any] = {"role": self.role, "content": self.content}
-        if self.tool_call_id:
+        if self.tool_call_id and not ollama:
             msg["tool_call_id"] = self.tool_call_id
         if self.name:
-            msg["name"] = self.name
+            msg["tool_name" if ollama else "name"] = self.name
+        if self.tool_calls:
+            msg["tool_calls"] = [
+                {
+                    **({} if ollama else {"id": call.id, "type": "function"}),
+                    "function": {
+                        "name": call.name,
+                        "arguments": call.arguments if ollama else json.dumps(call.arguments),
+                    },
+                }
+                for call in self.tool_calls
+            ]
         return msg
 
 
@@ -138,6 +154,7 @@ class LLMProvider(Protocol):
         max_tokens: int = 2048,
         json_schema: dict[str, Any] | None = None,
         tools: list[dict[str, Any]] | None = None,
+        on_delta: DeltaHandler | None = None,
     ) -> Completion: ...
 
 

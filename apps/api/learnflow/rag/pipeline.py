@@ -31,6 +31,7 @@ Worker Task (`tasks.py:ingest_document`)
 
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 import uuid
@@ -237,7 +238,7 @@ async def _stage_validation(session, document, kb, gateway, state) -> dict[str, 
 async def _stage_extraction(session, document, kb, gateway, state) -> dict[str, Any]:
     """Stage 3: Extracts page-aware text segments using format-specific parsers."""
     try:
-        segments = extract_mod.extract(state["raw"], state["suffix"])
+        segments = await asyncio.to_thread(extract_mod.extract, state["raw"], state["suffix"])
     except Exception as exc:
         raise StageFailure(PipelineStage.extraction, str(exc)) from exc
     state["segments"] = segments

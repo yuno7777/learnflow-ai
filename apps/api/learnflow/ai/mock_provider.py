@@ -31,7 +31,7 @@ import random
 import re
 from typing import Any
 
-from .base import ChatMessage, Completion, EmbeddingResult
+from .base import ChatMessage, Completion, DeltaHandler, EmbeddingResult
 
 _WORD = re.compile(r"[a-z0-9']+")
 _SENTENCE = re.compile(r"(?<=[.!?])\s+")
@@ -172,6 +172,7 @@ class MockLLM:
         max_tokens: int = 2048,
         json_schema: dict[str, Any] | None = None,
         tools: list[dict[str, Any]] | None = None,
+        on_delta: DeltaHandler | None = None,
     ) -> Completion:
         joined = "\n".join(m.content for m in messages)
         rng = random.Random(_seed(joined + model))
@@ -179,12 +180,26 @@ class MockLLM:
         if json_schema is not None:
             synth = _Synth(json_schema, rng, joined)
             body = json.dumps(synth.build(json_schema), ensure_ascii=False)
+        elif messages and messages[-1].content.startswith("Knowledge base results ("):
+            payload = messages[-1].content.partition("\n")[2]
+            try:
+                passages = json.loads(payload)["passages"]
+            except (ValueError, KeyError, TypeError):
+                passages = []
+            if passages:
+                best = passages[0]
+                body = f"From {best['source']}:\n\n{best['text']}"
+            else:
+                body = "I don't have enough information in the course material to answer that."
         elif "no relevant context" in joined.lower():
             body = "I don't have enough information in the knowledge base to answer that."
         else:
             words = _WORD.findall(joined.lower())[-400:]
             body = " ".join(_sentence(rng, words, rng.randint(8, 16)) for _ in range(3))
 
+        if on_delta:
+            for offset in range(0, len(body), 24):
+                await on_delta(body[offset : offset + 24])
         return Completion(
             text=body,
             model=model,

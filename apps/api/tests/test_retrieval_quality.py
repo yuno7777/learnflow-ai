@@ -91,3 +91,118 @@ async def test_golden_retrieval(client: AsyncClient, org_a: dict, monkeypatch: p
     metrics["clean_refusal"] = 1 - len(misses) / len(UNANSWERABLE)
     print(f"Retrieval quality: {metrics}")
     assert all(value == 1 for value in metrics.values()), (metrics, ranks, misses)
+
+
+AMBIGUOUS = [
+    (
+        "What is the escalation contact for OPS-842?",
+        b"Escalation contact for OPS-841 is the regional desk.",
+        b"For OPS-842 the escalation contact is the duty manager on the overnight rota.",
+        "duty manager",
+    ),
+    (
+        "Who handles a lost access card?",
+        b"Access to the lost property office requires a card. Reception handles claims.",
+        b"Report a lost access card immediately to the security desk at the main entrance.",
+        "security desk",
+    ),
+    (
+        "Which department owns ERR_203 recovery?",
+        b"The platform department owns ERR_204 recovery.",
+        b"The identity department owns ERR_203 recovery and coordinates incident follow-up.",
+        "identity department",
+    ),
+]
+
+
+async def test_reranking_before_top_k(client, org_a, monkeypatch):
+    monkeypatch.setattr(settings, "retrieval_top_k", 3)
+    monkeypatch.setattr(settings, "retrieval_min_score", 0.25)
+    kb_id = await _create_kb(client, org_a)
+    hits = []
+    for question, decoy, target, evidence in AMBIGUOUS:
+        ids = []
+        for content in (decoy, target):
+            document = await _upload(client, org_a, kb_id, content)
+            assert (await _ingest(document, org_a))["status"] == "indexed"
+            ids.append(document["id"])
+        response = await client.post(
+            "/api/v1/rag/query",
+            headers=auth(org_a),
+            json={
+                "question": question,
+                "knowledge_base_id": kb_id,
+                "document_ids": ids,
+                "top_k": 1,
+            },
+        )
+        assert response.status_code == 200, response.text
+        citations = response.json()["citations"]
+        assert len(citations) == 1
+        hits.append(citations[0]["document_id"] == ids[1] and evidence in citations[0]["snippet"])
+    print(f"Ambiguous query hit@1: {sum(hits)}/{len(hits)}")
+    assert all(hits), hits
+
+
+def test_reranker_preserves_dense_scores_and_surfaces_late_evidence():
+    from learnflow.rag.retrieval import Citation, _rerank
+
+    weak = Citation("1", "a", "a.md", "Restart guide for ERRX203.", 0.82)
+    strong = Citation("2", "b", "b.md", "Intro. " * 150 + "Restart guide for ERR_203.", 0.72)
+    result = _rerank("Restart guide for ERR_203.", [weak, strong])
+    assert [item.score for item in result] == [0.72, 0.82]
+    assert "ERR_203" in result[0].snippet
+    assert len(result[0].snippet) <= 600
+
+
+def test_no_lexical_signal_keeps_fused_order():
+    from learnflow.rag.retrieval import Citation, _rerank
+
+    items = [Citation("1", "a", "a", "Baggage", 0.4), Citation("2", "b", "b", "Luggage", 0.5)]
+    assert _rerank("Bags", items) == items
+
+
+@pytest.mark.parametrize(
+    ("text", "supported"),
+    [
+        ("RW-2291 [2]", True),
+        ("RW-2291", False),
+        ("RW-2291 [1]", False),
+        ("TR-4205 [2]", False),
+        ("RW-2291 [0]", False),
+        ("RW-2291 [2] [9]", False),
+        ("RW-2291 [1] [2]", False),
+    ],
+)
+def test_grounded_answer_checks_evidence_and_inline_references(text, supported):
+    from .evaluate_grounding import supported_fact
+
+    citations = [
+        {"document_id": "travel", "snippet": "Use TR-4205."},
+        {"document_id": "remote", "snippet": "Use RW-2291."},
+    ]
+    assert supported_fact(text, citations, "remote", "RW-2291") is supported
+
+
+async def test_evaluation_harness_with_offline_adapter(client, org_a, monkeypatch):
+    """Exercise the opt-in harness through the API without connecting to a live model."""
+    from learnflow.ai.base import Completion
+
+    from .evaluate_grounding import test_live_grounding as evaluate
+
+    calls = []
+
+    class ExtractiveModel:
+        async def complete(self, messages, **kwargs):
+            prompt = messages[-1].content
+            fact = next(fact for question, _, fact in QUESTIONS if question in prompt)
+            assert fact in prompt.split("QUESTION:")[0]
+            calls.append(fact)
+            return Completion(f"{fact} [1]", "test-only", "ollama", output_tokens=5)
+
+    monkeypatch.setattr("learnflow.ai.gateway.get_llm", lambda _: ExtractiveModel())
+    monkeypatch.setenv("LEARNFLOW_LIVE_EVAL", "1")
+    monkeypatch.setenv("LEARNFLOW_EVAL_MODEL", "test-only")
+    monkeypatch.setenv("LEARNFLOW_EVAL_PROVIDER", "ollama")
+    await evaluate(client, org_a, monkeypatch)
+    assert len(calls) == len(QUESTIONS)

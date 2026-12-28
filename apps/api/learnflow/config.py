@@ -142,6 +142,9 @@ class Settings(BaseSettings):
     s3_access_key_id: str | None = None
     s3_secret_access_key: str | None = None
     max_upload_bytes: int = 25 * 1024 * 1024  # 25 MB max upload file size
+    ocr_enabled: bool = False
+    ocr_max_pages: int = Field(default=12, ge=1, le=100)
+    ocr_timeout_seconds: int = Field(default=60, ge=1, le=300)
     chunk_size_tokens: int = 700  # Target token budget per chunk
     chunk_overlap_tokens: int = 100  # Overlap tokens carried forward to preserve context
     retrieval_top_k: int = 6  # Number of citations to include in final prompt

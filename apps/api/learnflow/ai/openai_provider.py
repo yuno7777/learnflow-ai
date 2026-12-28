@@ -31,6 +31,7 @@ from ..config import settings
 from .base import (
     ChatMessage,
     Completion,
+    DeltaHandler,
     EmbeddingResult,
     ProviderRateLimited,
     ProviderUnavailable,
@@ -87,7 +88,10 @@ class OpenAICompatibleLLM:
         except httpx.HTTPError as exc:
             raise ProviderUnavailable(f"{self.name}: {exc}") from exc
 
-        # Handle 429 Rate Limiting
+        self._check_status(resp)
+        return resp.json()
+
+    def _check_status(self, resp: httpx.Response) -> None:
         if resp.status_code == 429:
             retry_after = resp.headers.get("retry-after")
             raise ProviderRateLimited(
@@ -99,7 +103,67 @@ class OpenAICompatibleLLM:
         # Handle permanent client errors (400, 401, 403, 404)
         if resp.status_code >= 400:
             raise ValueError(f"{self.name}: HTTP {resp.status_code}: {resp.text[:400]}")
-        return resp.json()
+
+    async def _stream(
+        self, url: str, body: dict[str, Any], on_delta: DeltaHandler
+    ) -> dict[str, Any]:
+        """Reassemble the first SSE choice, including parallel tool argument fragments."""
+        body.update(stream=True, stream_options={"include_usage": True})
+        parts: list[str] = []
+        calls: dict[int, dict[str, Any]] = {}
+        usage: dict[str, int] = {}
+        model = body["model"]
+        finish = None
+        try:
+            async with (
+                httpx.AsyncClient(timeout=settings.llm_timeout_seconds) as client,
+                client.stream("POST", url, json=body, headers=self._headers()) as response,
+            ):
+                if response.is_error:
+                    await response.aread()
+                self._check_status(response)
+                async for line in response.aiter_lines():
+                    if not line.startswith("data:"):
+                        continue
+                    payload = line[5:].strip()
+                    if payload == "[DONE]":
+                        break
+                    chunk = json.loads(payload)
+                    if "error" in chunk:
+                        raise ProviderUnavailable(f"{self.name}: stream error")
+                    model = chunk.get("model") or model
+                    usage = chunk.get("usage") or usage
+                    # Usage and Azure prompt-filter events can have no choices.
+                    if not chunk.get("choices"):
+                        continue
+                    choice = chunk["choices"][0]
+                    finish = choice.get("finish_reason") or finish
+                    delta = choice.get("delta") or {}
+                    if text := delta.get("content"):
+                        parts.append(text)
+                        await on_delta(text)
+                    for item in delta.get("tool_calls") or []:
+                        call = calls.setdefault(
+                            item["index"], {"id": "", "function": {"name": "", "arguments": ""}}
+                        )
+                        call["id"] = item.get("id") or call["id"]
+                        fragment = item.get("function") or {}
+                        for key in ("name", "arguments"):
+                            call["function"][key] += fragment.get(key) or ""
+        except (httpx.HTTPError, json.JSONDecodeError) as exc:
+            raise ProviderUnavailable(f"{self.name}: invalid or interrupted stream") from exc
+        if (
+            not finish
+            or (calls and finish not in {"stop", "tool_calls"})
+            or any(not c["id"] or not c["function"]["name"] for c in calls.values())
+        ):
+            raise ProviderUnavailable(f"{self.name}: incomplete stream")
+        message = {"content": "".join(parts), "tool_calls": [calls[i] for i in sorted(calls)]}
+        return {
+            "model": model,
+            "usage": usage,
+            "choices": [{"message": message, "finish_reason": finish}],
+        }
 
     async def complete(
         self,
@@ -110,6 +174,7 @@ class OpenAICompatibleLLM:
         max_tokens: int = 2048,
         json_schema: dict[str, Any] | None = None,
         tools: list[dict[str, Any]] | None = None,
+        on_delta: DeltaHandler | None = None,
     ) -> Completion:
         """Sends chat completion request to the upstream API and formats standard `Completion`."""
         body: dict[str, Any] = {
@@ -128,7 +193,8 @@ class OpenAICompatibleLLM:
             body["tools"] = tools
             body["tool_choice"] = "auto"
 
-        data = await self._post(self._url("chat/completions", model), body)
+        url = self._url("chat/completions", model)
+        data = await self._stream(url, body, on_delta) if on_delta else await self._post(url, body)
         choice = data["choices"][0]
         message = choice["message"]
 

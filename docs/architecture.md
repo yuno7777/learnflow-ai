@@ -106,7 +106,7 @@ sequenceDiagram
         API-->>U: refusal, zero output tokens, no citations
     else context found
         API->>DB: load chunks + filenames for citations
-        API->>G: complete(rag_answer prompt v3, numbered context)
+        API->>G: complete(rag_answer prompt v4, numbered context)
         G->>M: chat completion (with retries and fallback)
         G->>DB: INSERT llm_call + usage_record
         API->>DB: INSERT messages (user, assistant with citations)

@@ -34,7 +34,9 @@ import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 
+from ..config import settings
 from ..errors import ValidationFailed
+from .ocr import recognize_pages
 
 # Allowed file extensions and corresponding MIME types
 SUPPORTED: dict[str, set[str]] = {
@@ -114,13 +116,15 @@ def _pdf(data: bytes) -> list[Segment]:
             reader.decrypt("")
         except Exception as exc:
             raise ValidationFailed("PDF is password protected") from exc
-    segments = []
-    for i, page in enumerate(reader.pages, start=1):
-        text = (page.extract_text() or "").strip()
-        if text:
-            segments.append(Segment(text=text, page=i))
+    pages = [(page.extract_text() or "").strip() for page in reader.pages]
+    if settings.ocr_enabled:
+        missing = [i for i, text in enumerate(pages, start=1) if not text]
+        for i, text in recognize_pages(data, missing):
+            pages[i - 1] = text
+    segments = [Segment(text=text, page=i) for i, text in enumerate(pages, start=1) if text]
     if not segments:
-        raise ValidationFailed("No extractable text in PDF (is it a scan? OCR is not supported)")
+        reason = "OCR found no text" if settings.ocr_enabled else "OCR is disabled"
+        raise ValidationFailed(f"No extractable text in PDF ({reason})")
     return segments
 
 

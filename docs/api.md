@@ -156,9 +156,11 @@ When nothing clears the similarity threshold the response is a refusal with
 | Method | Path | Notes |
 |---|---|---|
 | POST | `/rag/query` | Pass `conversation_id` to continue a thread |
-| GET | `/conversations`, `/conversations/{id}` | |
+| GET | `/conversations`, `/conversations/{id}` | Personal history in the active organization. Filter the list by `kind=learner_assistant` or `kind=admin_rag`. API keys have no personal history. |
 | POST | `/conversations/{c}/messages/{m}/feedback` | `{"rating": 1 \| -1}` |
 | POST | `/assistant/ask` | Learner assistant with tool calling |
+| POST | `/assistant/ask/stream` | Same request as ask. Newline-delimited JSON with `delta` text fragments and a terminal `done` containing the committed reply, or `error`. |
+| GET | `/assistant/messages/{id}` | Owner-only tutor messages. Generation uses the last 12 messages, capped at 2,000 characters each. |
 | POST | `/content/transform` | Summaries, flashcards, FAQs, quizzes, posts (async) |
 | GET | `/content/output-types` | |
 
@@ -173,6 +175,8 @@ A principal with the `learner` role is restricted server-side, not by hiding UI:
 | `GET /learners` | Exactly one row — themselves |
 | `GET /learners/{id}` | 404 for anyone else, identical to a nonexistent id |
 | `POST /learners/{id}/progress` | Their own enrolment only |
+| `GET /submissions/{id}/practice` | Missed objective questions from a released result or a refresher after a correct attempt |
+| `POST /submissions/{id}/practice` | Check one choice with `question_id` and `answer`. Returns only `correct` and leaves grades unchanged. |
 | `GET /learners/{id}/certificates/{course_id}` | Current completion of every lesson in a published course. Returns 404 if ineligible. |
 | `GET /assessments?learning_path=true` | Published assessments for the signed-in learner, with their latest attempt status, score and review topic where available |
 | `GET /courses` | Published courses they are enrolled in |

@@ -113,6 +113,7 @@ async function refreshTokens(): Promise<boolean> {
 }
 
 interface RequestOptions extends Omit<RequestInit, "body"> {
+  stream?: boolean;
   body?: unknown;
   query?: Record<string, string | number | boolean | undefined | null>;
   raw?: BodyInit;
@@ -124,7 +125,7 @@ interface RequestOptions extends Omit<RequestInit, "body"> {
  * Core HTTP request handler with authentication, query string formatting, and error parsing.
  */
 export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const { body, query, raw, skipAuth, retryOn401 = true, ...init } = options;
+  const { body, query, raw, skipAuth, stream, retryOn401 = true, ...init } = options;
 
   // 1. Format URL and query parameters
   const url = new URL(`${API_URL}${path}`);
@@ -155,6 +156,7 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
     return request<T>(path, { ...options, retryOn401: false });
   }
 
+  if (response.ok && stream) return response as T;
   if (response.status === 204) return undefined as T;
 
   const text = await response.text();

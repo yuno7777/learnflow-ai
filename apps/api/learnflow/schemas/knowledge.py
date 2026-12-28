@@ -91,7 +91,7 @@ class RagQuery(BaseModel):
     knowledge_base_id: UUID | None = None
     document_ids: list[UUID] | None = None
     conversation_id: UUID | None = None
-    top_k: int = Field(default=6, ge=1, le=20)
+    top_k: int | None = Field(default=None, ge=1, le=20)
 
 
 class RagAnswer(BaseModel):

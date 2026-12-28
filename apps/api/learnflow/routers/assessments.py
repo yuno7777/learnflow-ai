@@ -31,6 +31,7 @@ import uuid
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, Query, Request, status
+from pydantic import BaseModel, Field
 from sqlalchemy import and_, func, select
 
 from ..deps import PrincipalDep, RepoDep, SessionDep, require, scoped_learner_id
@@ -43,6 +44,7 @@ from ..models import (
     KnowledgeBase,
     Learner,
     Question,
+    QuestionType,
     Submission,
 )
 from ..schemas.common import Page, PageParams, page_params
@@ -60,11 +62,15 @@ from ..schemas.learning import (
     SubmissionOut,
 )
 from ..services import audit, jobs
-from ..services.evaluation import review_evaluation
+from ..services.evaluation import OBJECTIVE_TYPES, _normalise, review_evaluation
 
 router = APIRouter(prefix="/assessments", tags=["assessments"])
 submissions_router = APIRouter(prefix="/submissions", tags=["assessments"])
-evaluations_router = APIRouter(prefix="/evaluations", tags=["assessments"])
+evaluations_router = APIRouter(
+    prefix="/evaluations",
+    tags=["assessments"],
+    dependencies=[Depends(require("evaluation:approve"))],
+)
 
 ANSWER_KEY_FIELDS = ("correct_answer", "explanation", "source_reference", "confidence", "rubric")
 
@@ -335,6 +341,25 @@ async def submit(
     return SubmissionDetail(**SubmissionOut.model_validate(submission).model_dump(), job_id=job.id)
 
 
+def _released(submission: Submission) -> bool:
+    grade = submission.evaluation
+    return (
+        grade is not None
+        and grade.organization_id == submission.organization_id
+        and grade.status in {EvaluationStatus.approved, EvaluationStatus.ai_completed}
+        and not grade.requires_human_review
+        and grade.score is not None
+        and bool(grade.max_score)
+    )
+
+
+def _submission_out(submission: Submission, learner: bool) -> SubmissionOut:
+    item = SubmissionOut.model_validate(submission)
+    if learner and not _released(submission):
+        item.auto_score = None
+    return item
+
+
 @submissions_router.get("", response_model=Page[SubmissionOut], summary="List submissions")
 async def list_submissions(
     repo: RepoDep,
@@ -357,7 +382,7 @@ async def list_submissions(
         Submission, where=where, sort=params.sort, limit=params.limit, offset=params.offset
     )
     return Page(
-        items=[SubmissionOut.model_validate(i) for i in items],
+        items=[_submission_out(i, principal.is_learner) for i in items],
         total=total,
         limit=params.limit,
         offset=params.offset,
@@ -373,10 +398,95 @@ async def get_submission(
     """Fetches a submission and its auto-graded evaluation breakdown."""
     submission = await repo.get(Submission, submission_id)
     scoped_learner_id(principal, submission.learner_id)
-    detail = SubmissionDetail(**SubmissionOut.model_validate(submission).model_dump())
-    if submission.evaluation is not None:
+    detail = SubmissionDetail(**_submission_out(submission, principal.is_learner).model_dump())
+    if submission.evaluation is not None and (not principal.is_learner or _released(submission)):
         detail.evaluation = EvaluationOut.model_validate(submission.evaluation)
+        if principal.is_learner:
+            # Rule-based explanations can include the answer key.
+            detail.evaluation.per_question = []
+            detail.evaluation.reviewer_notes = None
+            detail.evaluation.reviewed_by = None
+            detail.evaluation.error = None
     return detail
+
+
+class PracticeItem(BaseModel):
+    id: uuid.UUID
+    prompt: str
+    options: list[str]
+
+
+class PracticeSet(BaseModel):
+    review_misses: bool
+    questions: list[PracticeItem]
+
+
+class PracticeAnswer(BaseModel):
+    question_id: uuid.UUID
+    answer: str = Field(min_length=1, max_length=4000)
+
+
+async def _practice(
+    submission_id: uuid.UUID, repo: RepoDep, principal: PrincipalDep
+) -> tuple[PracticeSet, dict[uuid.UUID, str]]:
+    submission = await repo.get(Submission, submission_id)
+    if not principal.is_learner:
+        raise NotFound("Practice unavailable")
+    scoped_learner_id(principal, submission.learner_id)
+    if not _released(submission):
+        raise NotFound("Practice unavailable")
+    assessment = await repo.get(Assessment, submission.assessment_id)
+    if not assessment.is_published:
+        raise NotFound("Practice unavailable")
+    if assessment.course_id:
+        enrolled = await repo.session.scalar(
+            repo.select(Enrollment).where(
+                Enrollment.course_id == assessment.course_id,
+                Enrollment.learner_id == submission.learner_id,
+            )
+        )
+        if not enrolled:
+            raise NotFound("Practice unavailable")
+    answers = {a["question_id"]: a["answer"] for a in submission.answers}
+    items = []
+    missed = []
+    keys = {}
+    for q in assessment.questions:
+        if q.organization_id != repo.organization_id or q.type not in OBJECTIVE_TYPES:
+            continue
+        options = ["true", "false"] if q.type == QuestionType.true_false else q.options
+        key = _normalise(q.correct_answer)
+        if key not in {_normalise(option) for option in options}:
+            continue
+        item = PracticeItem(id=q.id, prompt=q.prompt, options=options)
+        keys[q.id] = key
+        items.append(item)
+        if _normalise(answers.get(str(q.id), "")) != key:
+            missed.append(item)
+    return PracticeSet(review_misses=bool(missed), questions=missed or items), keys
+
+
+@submissions_router.get("/{submission_id}/practice")
+async def practice_set(
+    submission_id: uuid.UUID, repo: RepoDep, principal: PrincipalDep
+) -> PracticeSet:
+    """Prioritize missed objective questions, or refresh a fully correct attempt."""
+    practice, _ = await _practice(submission_id, repo, principal)
+    return practice
+
+
+@submissions_router.post("/{submission_id}/practice")
+async def check_practice(
+    submission_id: uuid.UUID, body: PracticeAnswer, repo: RepoDep, principal: PrincipalDep
+) -> dict[str, bool]:
+    """Check one practice choice without creating an attempt or changing a grade."""
+    practice, keys = await _practice(submission_id, repo, principal)
+    item = next((q for q in practice.questions if q.id == body.question_id), None)
+    if not item:
+        raise NotFound("Practice question unavailable")
+    if body.answer not in item.options:
+        raise ValidationFailed("Select one of the available options")
+    return {"correct": _normalise(body.answer) == keys[item.id]}
 
 
 # -----------------------------------------------------------------------------

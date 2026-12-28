@@ -18,6 +18,8 @@ import { api } from "@/lib/api";
 import { dateTime } from "@/lib/format";
 import type { Page, Submission, SubmissionDetail } from "@/lib/types";
 
+import { Practice } from "./practice";
+
 /**
  * A learner must never be shown a low-confidence machine grade as if it were final, so
  * anything still awaiting human review is presented as pending rather than as a score.
@@ -129,14 +131,7 @@ export default function ResultsPage() {
                           <Block title="Suggested next" items={evaluation.suggested_resources} />
                         </div>
 
-                        {evaluation.reviewer_notes && (
-                          <div className="rounded-md border border-border bg-muted/40 p-3">
-                            <p className="text-2xs font-semibold uppercase tracking-wide text-muted-foreground">
-                              Reviewer note
-                            </p>
-                            <p className="mt-1 text-xs">{evaluation.reviewer_notes}</p>
-                          </div>
-                        )}
+                        <Practice id={submission.id} topics={evaluation.missing_concepts} />
                       </>
                     )
                   )}

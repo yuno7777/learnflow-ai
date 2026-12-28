@@ -10,7 +10,7 @@ result intact so the run can resume from the stage that broke.
 |---|---|---|
 | `upload` | Reads the stored bytes back off disk | The file is missing |
 | `validation` | Re-checks the checksum and extension | The file changed on disk |
-| `extraction` | PDF (pypdf), DOCX (python-docx), CSV, Markdown/text | No extractable text (a scanned PDF) |
+| `extraction` | PDF (pypdf and [optional local OCR](ocr.md)), DOCX (python-docx), CSV, Markdown/text | No usable text, OCR failure or page limit exceeded |
 | `cleaning` | NFKC normalise, join hyphen-broken words, strip control chars, collapse whitespace | Nothing usable survives |
 | `metadata` | Word count, language guess, section list, title guess | — |
 | `chunking` | Sentence-aware packing to a token budget with overlap | The chunker produces nothing |
@@ -58,7 +58,10 @@ Hybrid, fused with reciprocal rank fusion (k = 60):
 2. **Keyword** — an `ILIKE` pass over `document_chunks.content` for up to eight non-stopword
    terms.
 3. **Fuse** — `score = sum(1 / (60 + rank))` across both lists.
-4. **Threshold** — drop anything under `RETRIEVAL_MIN_SCORE` (default 0.25), keep `top_k`.
+4. **Threshold** — drop anything under `RETRIEVAL_MIN_SCORE` (default 0.25).
+5. **Rerank** — score overlapping passage windows for query terms, adjacent pairs and
+   identifiers. Combine that signal with dense similarity and fused rank, then keep
+   `top_k` results. Without a lexical match the original order is preserved.
 
 Dense search alone misses exact identifiers — policy codes, error codes, SKUs — which is
 exactly what people search internal training material for. Keyword-only hits with no dense
@@ -67,12 +70,24 @@ noise more often than signal.
 
 Retrieval confidence is the mean score of the top three citations.
 
+## Measuring retrieval and answer quality
+
+Run `python -m pytest -q -s tests/test_retrieval_quality.py` in `apps/api` for the
+offline checks. They include ambiguous queries, late evidence and out-of-scope questions.
+
+To evaluate an existing local Ollama model, set `LEARNFLOW_LIVE_EVAL=1`,
+`LEARNFLOW_EVAL_PROVIDER=ollama` and `LEARNFLOW_EVAL_MODEL` to the installed model name.
+Then run `python -m pytest -q -s tests/evaluate_grounding.py`. Other configured providers
+may incur charges. Only synthetic documents are used. The harness disables generation
+fallback and checks six exact facts with inline citations and two refusals. Embeddings
+remain deterministic. This small probe does not measure general answer faithfulness.
+
 ## Grounding and refusal
 
 If retrieval returns nothing above the threshold, the request **never reaches the model**: the
 endpoint returns a refusal, no citations, zero output tokens.
 
-When context is found, the prompt (`rag_answer`, version 3) numbers each passage with its
+When context is found, the prompt (`rag_answer`, version 4) numbers each passage with its
 document name, page and section, and instructs the model to answer only from those passages
 with inline `[n]` citations. The response records the citations, the retrieved chunk ids on
 the `llm_calls` row, the model, token counts, estimated cost and both latencies.

@@ -6,7 +6,7 @@ WHAT THIS FILE IS RESPONSIBLE FOR:
 This file serves as the code-first registry for all system prompts used across LearnFlow:
 1. `Prompt`: An immutable dataclass holding `name`, `version`, `system`, and `user` templates.
 2. Versioned Prompts:
-   - `RAG_ANSWER` (v3): Strict grounding rules with mandatory `[n]` citation requirements.
+   - `RAG_ANSWER` (v4): Strict grounding rules with mandatory `[n]` citation requirements.
    - `COURSE_OUTLINE` (v2): Curriculum generation grounded in source material.
    - `QUIZ_GENERATE` (v2): Assessment item generation with confidence reporting.
    - `ANSWER_EVALUATE` (v3): Strict rubric evaluation instructing LLM to report honest confidence.
@@ -48,7 +48,7 @@ class Prompt:
 # 1. RAG Answer Generation
 RAG_ANSWER = Prompt(
     name="rag_answer",
-    version=3,
+    version=4,
     system=(
         "You are LearnFlow's knowledge assistant for the organization's internal training "
         "material. Answer ONLY from the numbered context passages provided.\n"
@@ -61,7 +61,9 @@ RAG_ANSWER = Prompt(
     user=(
         "CONTEXT:\n{context}\n\n"
         "QUESTION: {question}\n\n"
-        "Answer using only the context above, with inline [n] citations."
+        "Use only the context above. End each supported sentence with its source number "
+        "in square brackets, for example: The deadline is Friday [2]. "
+        "Use the actual passage number. If unsupported, say so without a citation."
     ),
 )
 

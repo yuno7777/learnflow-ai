@@ -121,6 +121,11 @@ def chunk_segments(
         buffer_tokens = carried
 
     for segment in segments:
+        if segment.page != page:
+            # A citation points to one physical page. Do not carry overlap onto the next.
+            flush()
+            buffer = []
+            buffer_tokens = 0
         page, section = segment.page, segment.section
         for sentence in split_sentences(segment.text):
             tokens = count_tokens(sentence)

@@ -16,12 +16,20 @@ enabling strict constrained sampling on local hardware with zero external depend
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 import httpx
 
 from ..config import settings
-from .base import ChatMessage, Completion, EmbeddingResult, ProviderUnavailable
+from .base import (
+    ChatMessage,
+    Completion,
+    DeltaHandler,
+    EmbeddingResult,
+    ProviderUnavailable,
+    ToolCall,
+)
 
 
 class OllamaLLM:
@@ -42,6 +50,36 @@ class OllamaLLM:
         except httpx.HTTPError as exc:
             raise ProviderUnavailable(f"ollama: {exc}") from exc
 
+    async def _stream(self, body: dict[str, Any], on_delta: DeltaHandler) -> dict[str, Any]:
+        """Ollama emits one JSON object per line with counters on the final record."""
+        parts: list[str] = []
+        calls: list[dict[str, Any]] = []
+        try:
+            async with (
+                httpx.AsyncClient(timeout=settings.llm_timeout_seconds) as client,
+                client.stream("POST", f"{self.base_url}/api/chat", json=body) as response,
+            ):
+                response.raise_for_status()
+                async for line in response.aiter_lines():
+                    if not line.strip():
+                        continue
+                    chunk = json.loads(line)
+                    if "error" in chunk:
+                        raise ProviderUnavailable("ollama: stream error")
+                    message = chunk.get("message") or {}
+                    if text := message.get("content"):
+                        parts.append(text)
+                        await on_delta(text)
+                    calls.extend(message.get("tool_calls") or [])
+                    if chunk.get("done"):
+                        if calls and chunk.get("done_reason", "stop") not in {"stop", "tool_calls"}:
+                            raise ProviderUnavailable("ollama: incomplete tool calls")
+                        chunk["message"] = {"content": "".join(parts), "tool_calls": calls}
+                        return chunk
+        except (httpx.HTTPError, json.JSONDecodeError) as exc:
+            raise ProviderUnavailable("ollama: invalid or interrupted stream") from exc
+        raise ProviderUnavailable("ollama: incomplete stream")
+
     async def complete(
         self,
         messages: list[ChatMessage],
@@ -51,20 +89,34 @@ class OllamaLLM:
         max_tokens: int = 2048,
         json_schema: dict[str, Any] | None = None,
         tools: list[dict[str, Any]] | None = None,
+        on_delta: DeltaHandler | None = None,
     ) -> Completion:
         """Invokes Ollama's `/api/chat` endpoint with temperature and schema formatting."""
         body: dict[str, Any] = {
             "model": model,
-            "messages": [m.to_api() for m in messages],
-            "stream": False,
+            "messages": [m.to_api(ollama=True) for m in messages],
+            "stream": on_delta is not None,
             "options": {"temperature": temperature, "num_predict": max_tokens},
         }
         if json_schema is not None:
             # Native Ollama JSON schema constraint
             body["format"] = json_schema
-        data = await self._post("/api/chat", body)
+        if tools:
+            body["tools"] = tools
+        data = (
+            await self._stream(body, on_delta) if on_delta else await self._post("/api/chat", body)
+        )
+        message = data.get("message") or {}
         return Completion(
-            text=(data.get("message") or {}).get("content", ""),
+            text=message.get("content") or "",
+            tool_calls=[
+                ToolCall(
+                    id=call.get("id") or f"ollama-{index}",
+                    name=call["function"]["name"],
+                    arguments=call["function"].get("arguments") or {},
+                )
+                for index, call in enumerate(message.get("tool_calls") or [])
+            ],
             model=model,
             provider=self.name,
             input_tokens=data.get("prompt_eval_count", 0),
