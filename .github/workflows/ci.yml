@@ -125,6 +125,15 @@ jobs:
       - name: Run migrations against real Postgres
         run: alembic upgrade head
 
+      - name: Verify competing uploads on PostgreSQL
+        run: python -m pytest -q tests/postgres_quota.py
+
+      - name: Exercise local load fixtures and disposable backup restoration
+        working-directory: .
+        env:
+          LEARNFLOW_BACKUP_DRILL: "1"
+        run: python -m unittest discover -s tests -p "test_*.py"
+
       - name: Start pinned S3-compatible storage
         run: |
           docker run -d --name learnflow-s3mock -p 127.0.0.1:9090:9090 \
