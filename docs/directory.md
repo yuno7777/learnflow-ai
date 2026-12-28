@@ -26,6 +26,37 @@ Directory users only receive the learner role. No account is linked by email.
    subject to SCIM `externalId`. Providers that cannot supply that mapping are
    incompatible. Suppress callback query strings in proxy and analytics logs.
 
+## SAML through Keycloak
+
+For an organization using SAML 2.0, configure Keycloak as the SAML service
+provider and use its realm as the LearnFlow OIDC issuer. Keycloak validates
+the signed SAML response and assertion. LearnFlow validates the resulting
+OIDC ID token. LearnFlow has no direct XML assertion endpoint.
+
+1. Register the LearnFlow client in the broker realm as described above.
+   In that realm, add a SAML identity provider with an alias such as `campus`.
+   Import the upstream provider's trusted metadata and verify the exact issuer
+   entity ID, HTTPS sign-in URL and signing certificate with its administrator.
+2. Supply the broker's service provider metadata to the upstream administrator.
+   Register the exact broker entity ID and HTTP POST assertion consumer URL,
+   for example `https://id.example.com/realms/learnflow/broker/campus/endpoint`.
+   The LearnFlow web callback is only for the OIDC client.
+3. Require signature validation, signed assertions and a persistent NameID.
+   Configure upstream MFA. Restrict the broker login flow to approved identities,
+   disable automatic email linking and prevent local password fallback for
+   federated learners. Pre-link the immutable upstream NameID to the intended
+   broker user. Provision the broker's client-specific OIDC subject as SCIM
+   `externalId`. The upstream NameID and broker subject can differ.
+4. Choose single sign-on in LearnFlow and select the campus provider in Keycloak.
+   Confirm the intended learner and organization and test suspension. Before
+   certificate rollover, rehearse the change with the provider in a test realm.
+
+Run `python -m pytest -q tests/saml_live.py --tb=short --show-capture=no`
+with the prerequisites below. Two temporary realms exercise the provider
+selection link, SAML redirect and POST bindings, pre-linked account, OIDC
+callback and replay denial. The broker must reject an unexpected issuer and
+an unrelated signing certificate before the valid login can pass.
+
 ## SCIM Users profile
 
 Send `Authorization: Bearer <directory token>` and `Content-Type: application/scim+json`.

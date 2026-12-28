@@ -36,7 +36,22 @@ class LoginForm(HTMLParser):
 
 
 @pytest.fixture
-async def keycloak(tmp_path, directory, monkeypatch):
+def broker_admin():
+    """Enable the disposable admin only for the separate broker scenario."""
+    return None
+
+
+@pytest.fixture
+async def keycloak(tmp_path, directory, monkeypatch, broker_admin):
+    admin_args = []
+    if broker_admin:
+        monkeypatch.setenv("KC_BOOTSTRAP_ADMIN_PASSWORD", broker_admin)
+        admin_args = [
+            "-e",
+            "KC_BOOTSTRAP_ADMIN_USERNAME=fixture",
+            "-e",
+            "KC_BOOTSTRAP_ADMIN_PASSWORD",
+        ]
     subject = str(uuid4())
     secret = secrets.token_urlsafe(32)
     password = secrets.token_urlsafe(24)
@@ -66,6 +81,9 @@ async def keycloak(tmp_path, directory, monkeypatch):
             }
         ],
     }
+    if broker_admin:
+        # A federated learner has no local password in the broker realm.
+        realm["users"][0].pop("credentials")
     folder = tmp_path / "realm"
     folder.mkdir()
     (folder / "learnflow-realm.json").write_text(json.dumps(realm))
@@ -109,6 +127,7 @@ async def keycloak(tmp_path, directory, monkeypatch):
             f"{cert}:/fixture/cert.pem:ro",
             "-v",
             f"{key}:/fixture/key.pem:ro",
+            *admin_args,
             IMAGE,
             "start-dev",
             "--import-realm",

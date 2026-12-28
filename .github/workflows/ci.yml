@@ -145,6 +145,9 @@ jobs:
       - name: Verify OIDC login and directory suspension with disposable Keycloak
         run: python -m pytest -q tests/keycloak_live.py --tb=short --show-capture=no
 
+      - name: Verify signed SAML login through a disposable Keycloak broker
+        run: python -m pytest -q tests/saml_live.py --tb=short --show-capture=no
+
       - name: Verify competing uploads and PDF ingestion on PostgreSQL
         run: python -m pytest -q tests/postgres_quota.py tests/postgres_ingestion.py
 
