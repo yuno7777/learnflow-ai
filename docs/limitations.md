@@ -40,7 +40,7 @@
 - [Authenticator MFA](security.md) is optional. Organization-wide enforcement and
   automated lost-device recovery are unavailable.
 - [OIDC and SCIM](directory.md) support one organization and learner accounts only.
-  SAML, group sync and self-service password resets are unavailable.
+  SAML requires an OIDC broker. Group sync and self-service password resets are unavailable.
 - [Specific integration permissions](api.md#integration-permissions) cover selected routes.
   Job and document grants cover all corresponding records in the organization.
 - ClamAV scanning is opt-in and requires a separate private daemon. Existing files are not rescanned.
