@@ -34,6 +34,7 @@ from datetime import UTC, datetime
 from fastapi import APIRouter, Request, status
 from sqlalchemy import select, update
 
+from ..config import settings
 from ..deps import PrincipalDep, SessionDep
 from ..errors import Conflict, Unauthorized
 from ..models import (
@@ -168,7 +169,11 @@ async def login(body: LoginRequest, session: SessionDep, request: Request) -> To
     """Authenticates email and password, returning access and refresh tokens."""
     user = await session.scalar(select(User).where(User.email == body.email.lower()))
     # Return identical error for wrong email or wrong password to prevent account enumeration
-    if user is None or not verify_password(body.password, user.password_hash):
+    if (
+        user is None
+        or not verify_password(body.password, user.password_hash)
+        or user.directory_org_id
+    ):
         raise Unauthorized("Invalid email or password")
     if not user.is_active:
         raise Unauthorized("Account is disabled")
@@ -243,6 +248,12 @@ async def refresh(body: RefreshRequest, session: SessionDep, request: Request) -
     )
     if membership is None or not membership.organization.is_active:
         raise Unauthorized("Account has no organization membership")
+    if user.directory_org_id and (
+        membership.organization_id != user.directory_org_id
+        or str(user.directory_org_id) != settings.directory_org_id
+        or user.directory_issuer != settings.oidc_issuer
+    ):
+        raise Unauthorized("Directory membership is unavailable")
     return await _issue(session, user, membership, request)
 
 

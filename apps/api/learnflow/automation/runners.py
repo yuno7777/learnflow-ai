@@ -46,6 +46,7 @@ from ..models import (
     Learner,
     Organization,
     SupportTicket,
+    User,
     Workflow,
     WorkflowExecution,
 )
@@ -89,6 +90,11 @@ async def learner_onboarding(
     # Step 1: Validation
     async with recorder.step("validate_learner", "validation") as step:
         learner = await _require_learner(session, execution)
+        owner = await session.get(User, learner.user_id) if learner.user_id else None
+        managed = owner is not None and owner.directory_org_id is not None
+        if managed and owner is not None and not owner.is_active:
+            step.output = {"skipped": "directory_inactive"}
+            return step.output
         org = await session.get(Organization, execution.organization_id)
         course_id = execution.course_id or execution.input_payload.get("course_id")
         course = await session.get(Course, uuid.UUID(str(course_id))) if course_id else None
@@ -149,7 +155,8 @@ async def learner_onboarding(
             **learner.profile,
             "onboarding_checklist": [{"task": t, "done": False} for t in ONBOARDING_CHECKLIST],
         }
-        learner.status = "active"
+        if not managed:
+            learner.status = "active"
         learner.last_active_at = datetime.now(UTC)
         await session.flush()
         step.output = {"items": len(ONBOARDING_CHECKLIST)}

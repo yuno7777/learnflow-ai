@@ -163,8 +163,8 @@ submission, evaluation review, workflow create, trigger and retry, API key creat
 
 Honest list of what is not implemented:
 
-- No SSO/SAML/OIDC, no password reset flow (there is no mail server in the base setup;
-  new members get an explicitly-set initial password).
+- [OIDC and SCIM](directory.md) support one organization and learner accounts only.
+  SAML, group sync and self-service password resets are unavailable.
 - Legacy API keys with `read` or `write` retain broad organization access. Prefer
   [specific permissions](api.md#integration-permissions) and rotate existing keys.
 - No CSRF tokens: the API is token-authenticated with no cookie auth, so there is no ambient

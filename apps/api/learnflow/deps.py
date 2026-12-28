@@ -151,6 +151,12 @@ async def _principal_from_jwt(
     org_id = requested_org or (uuid.UUID(payload["org"]) if payload.get("org") else None)
     if org_id is None:
         raise Forbidden("No organization selected; pass X-Organization-Id")
+    if user.directory_org_id and (
+        user.directory_org_id != org_id
+        or str(org_id) != settings.directory_org_id
+        or user.directory_issuer != settings.oidc_issuer
+    ):
+        raise Forbidden("Directory membership is unavailable")
 
     # Check the database for active membership
     membership = await session.scalar(

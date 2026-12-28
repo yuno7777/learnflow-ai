@@ -36,9 +36,11 @@ from . import (
     knowledge,
     learners,
     mfa,
+    oidc,
     organizations,
     platform,
     rag,
+    scim,
     tickets,
     webhooks,
     workflows,
@@ -49,6 +51,8 @@ api_router = APIRouter()
 # Authentication & Tenancy
 api_router.include_router(auth.router)
 api_router.include_router(mfa.router)
+api_router.include_router(oidc.router)
+api_router.include_router(scim.router)
 api_router.include_router(organizations.router)
 api_router.include_router(organizations.workspaces)
 

@@ -98,6 +98,15 @@ class Settings(BaseSettings):
     # Used to sign and verify HMAC-SHA256 JWT access tokens.
     jwt_secret: str = Field(default="dev-only-change-me", min_length=8)
     mfa_encryption_key: str = Field(default="", repr=False)
+    directory_org_id: str = ""
+    scim_token: str = Field(default="", repr=False)
+    oidc_issuer: str = ""
+    oidc_client_id: str = ""
+    oidc_client_secret: str = Field(default="", repr=False)
+    oidc_redirect_uri: str = ""
+    oidc_authorization_url: str = ""
+    oidc_token_url: str = ""
+    oidc_jwks_url: str = ""
     jwt_algorithm: str = "HS256"
     access_token_ttl_minutes: int = 30  # Short-lived access token for stateless API requests
     refresh_token_ttl_days: int = 14  # Long-lived single-use rotating refresh token

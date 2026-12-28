@@ -27,14 +27,23 @@ class Removal(Password):
 
 def account(principal: PrincipalDep, password: str | None = None) -> User:
     user = principal.user
-    if user is None or (password is not None and not verify_password(password, user.password_hash)):
+    if user is None or (
+        password is not None
+        and (user.directory_org_id is not None or not verify_password(password, user.password_hash))
+    ):
         raise Forbidden("Verify your account password")
     return user
 
 
 @router.get("")
 async def status(principal: PrincipalDep) -> dict[str, bool]:
-    return {"available": mfa.available(), "enabled": account(principal).mfa_state is not None}
+    user = account(principal)
+    if user.directory_org_id is not None:
+        return {"available": False, "enabled": False, "managed": True}
+    return {
+        "available": mfa.available(),
+        "enabled": user.mfa_state is not None,
+    }
 
 
 @router.post("/setup")
@@ -52,6 +61,8 @@ async def enable(
     response: Response,
 ) -> dict[str, list[str]]:
     user = account(principal)
+    if user.directory_org_id is not None:
+        raise Forbidden("Your organization manages verification")
     codes = await mfa.enable(session, user, body.ticket, body.code)
     await audit.record(
         session, principal, "auth.mfa_enabled", "user", str(user.id), request=request
