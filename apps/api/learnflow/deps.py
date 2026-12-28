@@ -51,6 +51,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from .config import settings
 from .db import get_session
 from .errors import Forbidden, NotFound, Unauthorized
 from .models import (
@@ -185,6 +186,20 @@ async def _principal_from_api_key(key: str, session: AsyncSession) -> Principal:
     return Principal(organization_id=record.organization_id, role=Role.org_admin, api_key=record)
 
 
+# Match registered route templates. New endpoints require an explicit grant.
+_KEY_GRANTS = {
+    ("GET", "/knowledge-bases"): "documents:read",
+    ("GET", "/knowledge-bases/{kb_id}"): "documents:read",
+    ("GET", "/documents"): "documents:read",
+    ("GET", "/documents/{document_id}"): "documents:read",
+    ("POST", "/documents"): "documents:upload",
+    ("GET", "/jobs"): "jobs:read",
+    ("GET", "/jobs/{job_id}"): "jobs:read",
+    ("GET", "/analytics/overview"): "analytics:overview",
+    ("POST", "/rag/query"): "rag:query",
+}
+
+
 async def get_principal(
     request: Request,
     session: SessionDep,
@@ -206,8 +221,13 @@ async def get_principal(
     if x_api_key:
         principal = await _principal_from_api_key(x_api_key, session)
         required_scope = "read" if request.method in {"GET", "HEAD", "OPTIONS"} else "write"
-        if principal.api_key is None or required_scope not in principal.api_key.scopes:
-            raise Forbidden(f"API key lacks '{required_scope}' scope")
+        route = request.scope["route"].path.removeprefix(settings.api_v1_prefix)
+        if route.split("/")[1] == "api-keys" and required_scope == "write":
+            raise Forbidden("Managing API keys requires a user session")
+        grant = _KEY_GRANTS.get((request.method, route))
+        scopes = principal.api_key.scopes if principal.api_key else []
+        if required_scope not in scopes and (grant is None or grant not in scopes):
+            raise Forbidden(f"API key lacks '{grant or required_scope}' scope")
     elif credentials and credentials.scheme.lower() == "bearer":
         principal = await _principal_from_jwt(credentials.credentials, session, x_organization_id)
     else:

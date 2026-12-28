@@ -288,3 +288,22 @@ curl -X POST localhost:8000/api/v1/webhooks/n8n/callback \
 | POST | `/jobs/{id}/replay` | Replay a failed content transformation with a required `reason` |
 | GET | `/integrations` | Live health of every dependency |
 | GET | `/health`, `/health/ready` | `/health/ready` returns 503 when degraded |
+
+## Integration permissions
+
+Use a signed-in administrator session to create or revoke a key. Machine keys cannot
+create or revoke keys, including keys with broad write access. For a reporting client,
+send `{"name":"Daily totals","scopes":["analytics:overview"]}` to `POST /api-keys`.
+Supply the returned key in the `X-API-Key` header. Grantees can combine scopes in one array.
+
+| Scope | Allowed operations within the organization |
+|---|---|
+| `analytics:overview` | GET /analytics/overview |
+| `jobs:read` | GET /jobs and /jobs/{job_id}, including job results |
+| `documents:read` | GET collection and detail for /knowledge-bases and /documents |
+| `documents:upload` | POST /documents to an existing knowledge base |
+| `rag:query` | POST /rag/query, which can incur model costs |
+
+The legacy `read` scope covers GET, HEAD and OPTIONS. Omitting scopes defaults to
+`["read"]`. Legacy `write` covers other methods subject to the key management restriction.
+All grants remain subject to the endpoint's role and user-session requirements.

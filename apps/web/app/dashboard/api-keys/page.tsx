@@ -15,6 +15,7 @@ import {
   Input,
   Label,
   Modal,
+  Select,
   Skeleton,
   Table,
   Td,
@@ -28,6 +29,7 @@ export default function ApiKeysPage() {
   const queryClient = useQueryClient();
   const [open, setOpen] = React.useState(false);
   const [name, setName] = React.useState("");
+  const [access, setAccess] = React.useState("");
   const [expiresInDays, setExpiresInDays] = React.useState("");
   const [created, setCreated] = React.useState<ApiKey | null>(null);
 
@@ -40,13 +42,14 @@ export default function ApiKeysPage() {
     mutationFn: () =>
       api.post<ApiKey>("/api/v1/api-keys", {
         name,
-        scopes: ["read", "write"],
+        scopes: access.split(","),
         expires_in_days: expiresInDays ? Number(expiresInDays) : undefined,
       }),
     onSuccess: (key) => {
       setCreated(key);
       setOpen(false);
       setName("");
+      setAccess("");
       setExpiresInDays("");
       void queryClient.invalidateQueries({ queryKey: ["api-keys"] });
     },
@@ -143,7 +146,7 @@ export default function ApiKeysPage() {
         </Card>
       )}
 
-      <Modal open={open} onClose={() => setOpen(false)} title="Create API key">
+      <Modal open={open} onClose={() => { setAccess(""); setOpen(false); }} title="Create API key">
         <form
           className="space-y-4"
           onSubmit={(event) => {
@@ -163,6 +166,31 @@ export default function ApiKeysPage() {
             />
           </div>
           <div className="space-y-1">
+            <Label htmlFor="key-access">Access</Label>
+            <Select
+              id="key-access"
+              className="w-full"
+              required
+              value={access}
+              onChange={(event) => setAccess(event.target.value)}
+            >
+              <option value="" disabled>Choose permissions</option>
+              <option value="analytics:overview">View dashboard totals</option>
+              <option value="jobs:read">View background jobs</option>
+              <option value="documents:read">View knowledge bases and documents</option>
+              <option value="documents:upload">Upload documents</option>
+              <option value="documents:upload,jobs:read">Upload and track jobs</option>
+              <option value="rag:query">Ask knowledge base questions</option>
+              <option value="read">Organization-wide read</option>
+              <option value="read,write">Organization-wide read and write</option>
+            </Select>
+            {access === "read,write" && (
+              <p className="text-xs text-muted-foreground">
+                This key can change and delete organization data.
+              </p>
+            )}
+          </div>
+          <div className="space-y-1">
             <Label htmlFor="key-expiry">Expires in days (optional)</Label>
             <Input
               id="key-expiry"
@@ -174,7 +202,7 @@ export default function ApiKeysPage() {
             />
           </div>
           <div className="flex justify-end gap-2">
-            <Button type="button" variant="secondary" onClick={() => setOpen(false)}>
+            <Button type="button" variant="secondary" onClick={() => { setAccess(""); setOpen(false); }}>
               Cancel
             </Button>
             <Button type="submit" loading={create.isPending}>

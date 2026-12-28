@@ -39,8 +39,8 @@
 
 - No MFA, no SSO (SAML/OIDC), no password reset flow — there is no mail server in the base
   setup, so new members get an explicitly-set initial password.
-- **API key scopes are broad.** `read` covers GET/HEAD/OPTIONS and `write` covers other
-  methods. Read-only POST endpoints require `write`. Resource-level scopes remain future work.
+- [Specific integration permissions](api.md#integration-permissions) cover selected routes.
+  Job and document grants cover all corresponding records in the organization.
 - ClamAV scanning is opt-in and requires a separate private daemon. Existing files are not rescanned.
 - No field-level encryption at rest; delegated to disk or database encryption.
 - No per-tenant encryption keys, no data residency controls.
@@ -76,4 +76,4 @@
 1. Evaluate [retrieval and live answers](rag.md) on representative documents across
    prompt versions. The synthetic checks cover short, single-fact answers.
 2. Measure concurrent ingestion of large documents alongside interactive queries.
-3. Add resource-specific permissions for integrations that only need one endpoint.
+3. Support integration permissions limited to individual knowledge bases.
