@@ -12,7 +12,7 @@ import type { Me } from "@/lib/types";
 
 const root = "/api/v1/auth/mfa";
 type Setup = { secret: string; ticket: string; qr: string };
-type Status = { enabled: boolean; available: boolean };
+type Status = { enabled: boolean; available: boolean; managed?: boolean };
 
 export default function SecurityPage() {
   const [setup, setSetup] = useState<Setup>();
@@ -89,6 +89,8 @@ export default function SecurityPage() {
             </>
           ) : isLoading ? <p>Checking your settings…</p> : isError || !data ? (
             <p role="alert">Could not load your account. Try signing in again.</p>
+          ) : data.managed ? (
+            <p>Your organization manages sign-in and two-step verification. Contact your administrator for help.</p>
           ) : (
             <>
               <h2 className="font-semibold">Two-step verification {data.enabled ? "is on" : ""}</h2>

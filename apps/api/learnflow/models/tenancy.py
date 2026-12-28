@@ -33,11 +33,23 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, String, Text, UniqueConstraint, Uuid
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, String, Text, UniqueConstraint, Uuid
 from sqlalchemy import Enum as SAEnum
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from .base import Entity, TenantEntity
+from .base import Base, Entity, TenantEntity
+
+
+class LoginTransaction(Base):
+    """Only the initiating browser holds the raw PKCE verifier."""
+
+    __tablename__ = "login_transactions"
+    state: Mapped[str] = mapped_column(String(64), primary_key=True)
+    challenge: Mapped[str] = mapped_column(String(64))
+    nonce: Mapped[str] = mapped_column(String(64))
+    configuration: Mapped[str] = mapped_column(String(64))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+
 
 # -----------------------------------------------------------------------------
 # Role Definitions & Permissions Map
@@ -103,6 +115,14 @@ class User(Entity):
     """Global user table. A user exists globally and can belong to multiple organizations."""
 
     __tablename__ = "users"
+    __table_args__ = (
+        Index("uq_users_directory_subject", "directory_issuer", "directory_subject", unique=True),
+    )
+
+    directory_org_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
+    directory_issuer: Mapped[str | None] = mapped_column(String(512))
+    directory_subject: Mapped[str | None] = mapped_column(String(255))
+    directory_removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     email: Mapped[str] = mapped_column(String(320), unique=True, nullable=False, index=True)
     full_name: Mapped[str] = mapped_column(String(200), nullable=False)

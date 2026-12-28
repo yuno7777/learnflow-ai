@@ -1,6 +1,7 @@
 "use client";
 
 import { zodResolver } from "@hookform/resolvers/zod";
+import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
@@ -9,7 +10,7 @@ import { toast } from "sonner";
 import { z } from "zod";
 
 import { Button, Card, CardContent, Input, Label } from "@/components/ui";
-import { ApiError, api, tokens } from "@/lib/api";
+import { ApiError, api, request, tokens } from "@/lib/api";
 import type { TokenPair } from "@/lib/types";
 
 const schema = z.object({
@@ -22,6 +23,29 @@ type Values = z.infer<typeof schema>;
 
 export default function LoginPage() {
   const router = useRouter();
+  const [redirecting, setRedirecting] = useState(false);
+  const { data: sso } = useQuery({
+    queryKey: ["oidc-config"],
+    queryFn: () => request<{ enabled: boolean }>("/api/v1/auth/oidc/config", { skipAuth: true }),
+    retry: false,
+  });
+
+  async function startLogin() {
+    setMessage("");
+    setRedirecting(true);
+    try {
+      const { url, state, verifier } = await request<{ url: string; state: string; verifier: string }>(
+        "/api/v1/auth/oidc/start", { method: "POST", skipAuth: true },
+      );
+      if (new URL(url).protocol !== "https:") throw new Error();
+      sessionStorage.setItem("learnflow.oidc", JSON.stringify({ state, verifier }));
+      window.location.assign(url);
+    } catch {
+      setMessage("Single sign-on is unavailable. Please try again.");
+      setRedirecting(false);
+    }
+  }
+
   const [challenge, setChallenge] = useState(false);
   const [message, setMessage] = useState("");
   const {
@@ -72,7 +96,7 @@ export default function LoginPage() {
         <Card className="mt-6">
           <CardContent>
             <form method="post" onSubmit={handleSubmit(onSubmit)} onChange={() => setMessage("")} noValidate>
-              <fieldset disabled={!isReady} className="min-w-0 space-y-4">
+              <fieldset disabled={!isReady || redirecting} className="min-w-0 space-y-4">
                 <div hidden={challenge} className="space-y-4">
                   <div className="space-y-1">
                     <Label htmlFor="email">Email</Label>
@@ -117,6 +141,12 @@ export default function LoginPage() {
               </fieldset>
             </form>
 
+            {sso?.enabled && !challenge && (
+              <Button className="mt-3 w-full" variant="secondary" loading={redirecting}
+                disabled={isSubmitting} onClick={startLogin}>
+                Continue with single sign-on
+              </Button>
+            )}
             <div hidden={challenge} className="mt-4 border-t border-border pt-4">
               <p className="text-2xs text-muted-foreground">
                 Running the local demo seed? Fill in the demo administrator.

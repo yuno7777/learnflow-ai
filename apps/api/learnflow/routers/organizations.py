@@ -122,6 +122,8 @@ async def add_member(
 ) -> MemberOut:
     """Invites a user into the organization with a designated role."""
     user = await session.scalar(select(User).where(User.email == body.email.lower()))
+    if user and user.directory_org_id:
+        raise Conflict("Directory accounts cannot be attached manually")
     if user is None:
         user = User(
             email=body.email.lower(),
@@ -184,6 +186,8 @@ async def update_member(
         raise NotFound("Member not found")
     if member.user_id == (principal.user.id if principal.user else None):
         raise Forbidden("You cannot change your own role")
+    if member.user.directory_org_id:
+        raise Conflict("Manage this membership through the directory")
     member.role = body.role
     user = await session.get(User, member.user_id)
     await audit.record(
@@ -220,6 +224,8 @@ async def remove_member(
         raise NotFound("Member not found")
     if member.user_id == (principal.user.id if principal.user else None):
         raise Forbidden("You cannot remove yourself")
+    if member.user.directory_org_id:
+        raise Conflict("Manage this membership through the directory")
     await session.delete(member)
     await audit.record(
         session, principal, "member.remove", "organization_member", str(member_id), request=request

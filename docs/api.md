@@ -78,7 +78,10 @@ curl -X POST localhost:8000/api/v1/auth/login \
 |---|---|---|
 | POST | `/auth/register` | 201 |
 | POST | `/auth/login` | Unknown email and wrong password share an error. On `mfa_required`, resubmit credentials with `code`. |
-| GET | `/auth/mfa` | Personal status with `enabled` and `available` |
+| GET | `/auth/oidc/config` | Returns whether [organization sign-in](directory.md) is configured |
+| POST | `/auth/oidc/start` | Returns the authorization URL, state and tab-scoped verifier |
+| POST | `/auth/oidc/callback` | Exchange code, state and verifier once for learner tokens |
+| GET | `/auth/mfa` | Personal status with `enabled` and `available`. Directory accounts also return `managed: true` |
 | POST | `/auth/mfa/setup` | Confirm `password` to receive a five-minute ticket, manual secret and local QR image |
 | POST | `/auth/mfa/enable` | Submit `ticket` and `code`. Save the returned recovery codes before signing in again. |
 | POST | `/auth/mfa/disable` | Submit `password` and an unused `code`. Returns 204 and invalidates sessions. |
@@ -311,3 +314,7 @@ Supply the returned key in the `X-API-Key` header. Grantees can combine scopes i
 The legacy `read` scope covers GET, HEAD and OPTIONS. Omitting scopes defaults to
 `["read"]`. Legacy `write` covers other methods subject to the key management restriction.
 All grants remain subject to the endpoint's role and user-session requirements.
+
+## Directory provisioning
+
+See the [SCIM Users profile](directory.md) for routes, authentication and supported fields.

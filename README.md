@@ -17,6 +17,8 @@ Next.js 16 (App Router, TS)  ──REST/SSE──►  FastAPI  ──►  Postgr
 
 ## Enterprise rollout
 
+For learner sign-in and provisioning, see the [OIDC and SCIM setup guide](docs/directory.md).
+
 LearnFlow supports a local demo with the staff dashboard, learner portal, document ingestion,
 citation-backed retrieval, and reviewable assessments. Follow the
 [enterprise rollout tracker](https://github.com/yuno7777/learnflow-ai/issues/1) for the status

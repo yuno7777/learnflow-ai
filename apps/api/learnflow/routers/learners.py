@@ -258,9 +258,15 @@ async def get_learner(
     dependencies=[Depends(require("learner:manage"))],
     summary="Update a learner",
 )
-async def update_learner(learner_id: uuid.UUID, body: LearnerUpdate, repo: RepoDep) -> Learner:
+async def update_learner(
+    learner_id: uuid.UUID, body: LearnerUpdate, repo: RepoDep, session: SessionDep
+) -> Learner:
     """Updates learner profile information or external HRIS references."""
     learner = await repo.get(Learner, learner_id)
+    if learner.user_id and body.model_fields_set & {"status", "full_name"}:
+        owner = await session.get(User, learner.user_id)
+        if owner and owner.directory_org_id:
+            raise Conflict("Manage this profile through the directory")
     for field, value in body.model_dump(exclude_unset=True).items():
         setattr(learner, field, value)
     await repo.flush()
@@ -282,6 +288,10 @@ async def delete_learner(
 ) -> None:
     """Deletes a learner and cascades to their submissions and enrollments."""
     learner = await repo.get(Learner, learner_id)
+    if learner.user_id:
+        owner = await session.get(User, learner.user_id)
+        if owner and owner.directory_org_id:
+            raise Conflict("Manage this profile through the directory")
     await repo.delete(learner)
     await audit.record(
         session, principal, "learner.delete", "learner", str(learner_id), request=request
@@ -444,6 +454,8 @@ async def grant_access(
     learner = await repo.get(Learner, learner_id)
 
     user = await session.scalar(select(User).where(User.email == learner.email))
+    if user and user.directory_org_id:
+        raise Conflict("Manage this account through the directory")
     created = user is None
     if user is None:
         if not body.password:
