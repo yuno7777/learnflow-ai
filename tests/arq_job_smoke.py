@@ -50,7 +50,7 @@ async def close_worker(worker: Worker) -> None:
         await worker.close()
 
 
-async def verify_job(*, simulate_outage: bool = False, lose_delivery: bool = False) -> None:
+async def prepare_job(*, simulate_outage: bool = False, lose_delivery: bool = False):
     tenant = uuid4()
     content = "Employees must obtain manager approval before booking travel."
     async with session_scope() as session:
@@ -128,6 +128,15 @@ async def verify_job(*, simulate_outage: bool = False, lose_delivery: bool = Fal
         async with session_scope() as session:
             assert await jobs.recover_lost_arq_deliveries(session, redis) == 0
 
+    return tenant, job_id, redis_id
+
+
+async def verify_job(*, simulate_outage: bool = False, lose_delivery: bool = False) -> None:
+    pending = await prepare_job(simulate_outage=simulate_outage, lose_delivery=lose_delivery)
+    await verify_completion(*pending)
+
+
+async def verify_completion(tenant, job_id, redis_id) -> None:
     worker = Worker(
         functions=[transform_content],
         redis_settings=WorkerSettings.redis_settings,
