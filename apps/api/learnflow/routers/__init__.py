@@ -35,6 +35,7 @@ from . import (
     courses,
     knowledge,
     learners,
+    mfa,
     organizations,
     platform,
     rag,
@@ -47,6 +48,7 @@ api_router = APIRouter()
 
 # Authentication & Tenancy
 api_router.include_router(auth.router)
+api_router.include_router(mfa.router)
 api_router.include_router(organizations.router)
 api_router.include_router(organizations.workspaces)
 

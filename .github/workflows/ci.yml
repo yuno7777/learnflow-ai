@@ -140,7 +140,7 @@ jobs:
         run: alembic upgrade head
 
       - name: Verify single-use session rotation and organization binding
-        run: python -m pytest -q tests/postgres_sessions.py
+        run: python -m pytest -q tests/postgres_sessions.py tests/postgres_mfa.py
 
       - name: Verify competing uploads and PDF ingestion on PostgreSQL
         run: python -m pytest -q tests/postgres_quota.py tests/postgres_ingestion.py

@@ -75,6 +75,7 @@ export const NAV: Array<{ group: string; items: Array<{ href: string; label: str
   {
     group: "Settings",
     items: [
+      { href: "/account/security", label: "Account security" },
       { href: "/dashboard/integrations", label: "Integrations" },
       { href: "/dashboard/api-keys", label: "API keys" },
       { href: "/dashboard/audit", label: "Audit log" },

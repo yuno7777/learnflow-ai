@@ -29,7 +29,7 @@ export default function RegisterPage() {
   const {
     register,
     handleSubmit,
-    formState: { errors, isSubmitting },
+    formState: { errors, isSubmitting, isReady },
   } = useForm<Values>({ resolver: zodResolver(schema) });
 
   async function onSubmit(values: Values) {
@@ -57,28 +57,30 @@ export default function RegisterPage() {
 
         <Card className="mt-6">
           <CardContent>
-            <form onSubmit={handleSubmit(onSubmit)} className="space-y-4" noValidate>
-              {(
-                [
-                  ["full_name", "Your name", "text", "name"],
-                  ["organization_name", "Organization", "text", "organization"],
-                  ["email", "Work email", "email", "email"],
-                  ["password", "Password", "password", "new-password"],
-                ] as const
-              ).map(([name, label, type, autoComplete]) => (
-                <div key={name} className="space-y-1">
-                  <Label htmlFor={name}>{label}</Label>
-                  <Input id={name} type={type} autoComplete={autoComplete} {...register(name)} />
-                  {errors[name] && (
-                    <p role="alert" className="text-2xs text-danger">
-                      {errors[name]?.message}
-                    </p>
-                  )}
-                </div>
-              ))}
-              <Button type="submit" className="w-full" loading={isSubmitting}>
-                Create workspace
-              </Button>
+            <form method="post" onSubmit={handleSubmit(onSubmit)} noValidate>
+              <fieldset disabled={!isReady} className="min-w-0 space-y-4">
+                {(
+                  [
+                    ["full_name", "Your name", "text", "name"],
+                    ["organization_name", "Organization", "text", "organization"],
+                    ["email", "Work email", "email", "email"],
+                    ["password", "Password", "password", "new-password"],
+                  ] as const
+                ).map(([name, label, type, autoComplete]) => (
+                  <div key={name} className="space-y-1">
+                    <Label htmlFor={name}>{label}</Label>
+                    <Input id={name} type={type} autoComplete={autoComplete} {...register(name)} />
+                    {errors[name] && (
+                      <p role="alert" className="text-2xs text-danger">
+                        {errors[name]?.message}
+                      </p>
+                    )}
+                  </div>
+                ))}
+                <Button type="submit" className="w-full" loading={isSubmitting}>
+                  Create workspace
+                </Button>
+              </fieldset>
             </form>
           </CardContent>
         </Card>

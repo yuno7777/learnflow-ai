@@ -77,7 +77,11 @@ curl -X POST localhost:8000/api/v1/auth/login \
 | Method | Path | Notes |
 |---|---|---|
 | POST | `/auth/register` | 201 |
-| POST | `/auth/login` | Identical error for unknown email and wrong password |
+| POST | `/auth/login` | Unknown email and wrong password share an error. On `mfa_required`, resubmit credentials with `code`. |
+| GET | `/auth/mfa` | Personal status with `enabled` and `available` |
+| POST | `/auth/mfa/setup` | Confirm `password` to receive a five-minute ticket, manual secret and local QR image |
+| POST | `/auth/mfa/enable` | Submit `ticket` and `code`. Save the returned recovery codes before signing in again. |
+| POST | `/auth/mfa/disable` | Submit `password` and an unused `code`. Returns 204 and invalidates sessions. |
 | POST | `/auth/refresh` | **Single use** — the presented token is revoked as it is redeemed |
 | POST | `/auth/logout` | 204 |
 | GET | `/auth/me` | Principal, role, resolved permissions, and `learner_id` when the login is a learner |

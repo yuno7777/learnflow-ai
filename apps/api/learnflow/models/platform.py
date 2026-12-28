@@ -83,6 +83,7 @@ class RefreshToken(Entity):
 
     # Retain the original identifier even if the membership is later removed.
     membership_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    session_version: Mapped[str | None] = mapped_column(String(32))
 
     user_id: Mapped[uuid.UUID] = mapped_column(
         Uuid, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True

@@ -84,7 +84,10 @@ TokenType = Literal["access", "refresh"]
 
 
 def create_access_token(
-    user_id: uuid.UUID, organization_id: uuid.UUID | None, role: str | None
+    user_id: uuid.UUID,
+    organization_id: uuid.UUID | None,
+    role: str | None,
+    session_version: str | None = None,
 ) -> tuple[str, int]:
     """Generates a short-lived HS256 JWT access token.
 
@@ -106,6 +109,7 @@ def create_access_token(
         "org": str(organization_id) if organization_id else None,
         "role": role,
         "type": "access",
+        "sv": session_version,
         "iat": int(now.timestamp()),
         "exp": int((now + timedelta(seconds=expires_in)).timestamp()),
         "jti": secrets.token_hex(8),

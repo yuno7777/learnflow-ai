@@ -167,10 +167,15 @@ def install_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(RequestValidationError)
     async def _validation(request: Request, exc: RequestValidationError) -> JSONResponse:
         """Handles FastAPI/Pydantic request body validation failures (HTTP 422)."""
+        # Raw inputs and validator context can contain passwords, codes or entire request bodies.
+        errors = [
+            {key: item[key] for key in ("type", "loc", "msg") if key in item}
+            for item in exc.errors()
+        ]
         return JSONResponse(
             status_code=422,
             content=_payload(
-                "validation_failed", "Request validation failed", {"errors": exc.errors()}, request
+                "validation_failed", "Request validation failed", {"errors": errors}, request
             ),
         )
 

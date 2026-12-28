@@ -29,6 +29,7 @@ class RegisterRequest(BaseModel):
 class LoginRequest(BaseModel):
     email: EmailStr
     password: str
+    code: str | None = Field(default=None, max_length=64)
     organization_id: UUID | None = None
 
 

@@ -115,6 +115,7 @@ services:
     environment:
       <<: *api-env
       METRICS_TOKEN: ${METRICS_TOKEN:-}
+      MFA_ENCRYPTION_KEY: ${MFA_ENCRYPTION_KEY:-}
     volumes:
       - uploads:/data/uploads
     ports:
