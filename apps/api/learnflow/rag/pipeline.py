@@ -373,7 +373,23 @@ async def _stage_completed(session, document, kb, gateway, state) -> dict[str, A
     document.status = DocumentStatus.indexed
     document.indexed_at = datetime.now(UTC)
     document.progress = 1.0
+    await refresh_index_counts(session, kb.id)
+    return {"status": "indexed", "kb_documents": kb.document_count, "kb_chunks": kb.chunk_count}
+
+
+async def refresh_index_counts(session: AsyncSession, kb_id: uuid.UUID) -> None:
+    """Serialize recounts, leaving foreign key checks free to run during ingestion."""
     await session.flush()
+    # Take the lock before reading totals so READ COMMITTED sees the previous writer.
+    # Refresh any cached counters, including when the new total matches a stale value.
+    kb = await session.scalar(
+        select(KnowledgeBase)
+        .where(KnowledgeBase.id == kb_id)
+        .with_for_update(key_share=True)
+        .execution_options(populate_existing=True)
+    )
+    if kb is None:
+        return
     kb.document_count = int(
         await session.scalar(
             select(func.count())
@@ -389,11 +405,14 @@ async def _stage_completed(session, document, kb, gateway, state) -> dict[str, A
         await session.scalar(
             select(func.count())
             .select_from(DocumentChunk)
-            .where(DocumentChunk.knowledge_base_id == kb.id)
+            .join(Document, Document.id == DocumentChunk.document_id)
+            .where(
+                DocumentChunk.knowledge_base_id == kb.id,
+                Document.status == DocumentStatus.indexed,
+            )
         )
         or 0
     )
-    return {"status": "indexed", "kb_documents": kb.document_count, "kb_chunks": kb.chunk_count}
 
 
 async def delete_document_vectors(document: Document) -> None:

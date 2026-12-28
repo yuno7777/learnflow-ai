@@ -66,8 +66,8 @@
   self-scoping, ingestion, RAG, generation, validation, evaluation, workflows, webhooks,
   seeding and analytics.
 - **Playwright tests are opt-in** (`E2E_RUN=1`) because they need a running, seeded stack.
-- [Local load tests](load-testing.md) cover health and authenticated reads. Concurrent
-  ingestion of large PDFs and production capacity remain unmeasured.
+- [Local load tests](load-testing.md) cover health, authenticated reads and concurrent
+  PDF ingestion. Production throughput with real embeddings and a remote queue remains unmeasured.
 - **The vector store is exercised in-memory in tests**, not against real Chroma. The adapter
   boundary is thin, but it is a real gap.
 
@@ -75,5 +75,5 @@
 
 1. Evaluate [retrieval and live answers](rag.md) on representative documents across
    prompt versions. The synthetic checks cover short, single-fact answers.
-2. Measure concurrent ingestion of large documents alongside interactive queries.
+2. Measure interactive queries during ingestion with production-sized embeddings and a remote queue.
 3. Support integration permissions limited to individual knowledge bases.

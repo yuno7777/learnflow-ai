@@ -39,7 +39,7 @@ from ..deps import PrincipalDep, RepoDep, SessionDep, require
 from ..errors import Conflict, ValidationFailed
 from ..models import Document, DocumentChunk, DocumentStatus, KnowledgeBase, PipelineStage
 from ..rag import extract as extract_mod
-from ..rag.pipeline import delete_document_vectors
+from ..rag.pipeline import delete_document_vectors, refresh_index_counts
 from ..redis_client import get_redis, redis_enabled
 from ..schemas.common import Page, PageParams, page_params
 from ..schemas.knowledge import (
@@ -303,7 +303,7 @@ async def reindex(
     document.status = DocumentStatus.pending
     document.progress = 0.0
     document.error = None
-    await repo.flush()
+    await refresh_index_counts(session, document.knowledge_base_id)
     job = await jobs.enqueue(
         session,
         repo.organization_id,
@@ -337,11 +337,9 @@ async def delete_document(
     document = await repo.get(Document, document_id)
     await delete_document_vectors(document)
     await uploads.delete_upload(document.storage_path)
-    kb = await session.get(KnowledgeBase, document.knowledge_base_id)
+    kb_id = document.knowledge_base_id
     await repo.delete(document)
-    await session.flush()
-    if kb is not None:
-        kb.document_count = max(0, kb.document_count - 1)
+    await refresh_index_counts(session, kb_id)
     await audit.record(
         session, principal, "document.delete", "document", str(document_id), request=request
     )
