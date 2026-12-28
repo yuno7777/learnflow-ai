@@ -59,6 +59,7 @@ class Settings(BaseSettings):
     environment: str = "development"
     debug: bool = False
     api_v1_prefix: str = "/api/v1"
+    metrics_token: str = Field(default="", repr=False)
 
     # --- Datastores Configuration ---
     # 1. PostgreSQL connection string (uses asyncpg for non-blocking async DB operations).

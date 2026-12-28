@@ -57,6 +57,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from .config import settings
 from .logging import get_logger
+from .monitoring import observe_request
 from .redis_client import get_redis, redis_enabled
 
 log = get_logger("http")
@@ -106,12 +107,15 @@ class RequestContextMiddleware:
             await self.app(scope, receive, send_wrapper)
         finally:
             # 5. Log final request summary with duration and clean up context variables
+            elapsed = time.perf_counter() - started
+            if settings.metrics_token and path not in {"/metrics", "/health", "/health/ready"}:
+                observe_request(status_code, elapsed)
             log.info(
                 "request",
                 method=method,
                 path=path,
                 status=status_code,
-                duration_ms=int((time.perf_counter() - started) * 1000),
+                duration_ms=int(elapsed * 1000),
             )
             structlog.contextvars.clear_contextvars()
 

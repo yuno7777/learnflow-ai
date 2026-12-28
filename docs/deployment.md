@@ -120,5 +120,33 @@ configured prefix and keep bucket public access disabled.
 - `GET /api/v1/analytics/usage` — token spend and failure counts per operation, which is the
   first place a provider problem shows up.
 
-There is no Prometheus exporter or OpenTelemetry export; see
-[limitations](limitations.md).
+### Prometheus
+
+Set a dedicated random `METRICS_TOKEN` of at least 32 characters on the API only.
+Short or missing values disable `GET /metrics` (404). Keep the endpoint on a
+private network and use TLS between hosts. Do not reuse an API key or JWT secret.
+Mount the same raw token in Prometheus and configure a scrape job like this for
+a private Compose network:
+
+```yaml
+scrape_configs:
+  - job_name: learnflow
+    scrape_interval: 30s
+    authorization:
+      type: Bearer
+      credentials_file: /run/secrets/learnflow_metrics
+    static_configs:
+      - targets: ["api:8000"]
+```
+
+Scrape each single-process API replica separately. Request counters reset on restart
+and exclude probes and scrapes. Use `rate(learnflow_http_requests_total[5m])`
+for status classes and divide the duration sum rate by its count rate to get
+mean request time, including streamed responses. Job gauges count shared database
+rows across organizations. Use `max` across replicas to avoid double counting.
+Failed jobs remain in the ledger until cleared. No tenant IDs, paths or error
+messages are exported.
+
+Load [the example alert rules](../ops/monitoring/learnflow.yml) via Prometheus
+`rule_files` and connect an Alertmanager receiver. Tune backlog and error thresholds
+to the installation. A missing scrape target requires a separate discovery alert.

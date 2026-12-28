@@ -1,0 +1,27 @@
+groups:
+  - name: learnflow
+    rules:
+      - alert: LearnFlowMetricsUnavailable
+        expr: up{job="learnflow"} == 0
+        for: 3m
+        labels:
+          severity: warning
+        annotations:
+          summary: LearnFlow metrics scrape failed
+          description: Check API readiness, network access and the dedicated scrape token.
+      - alert: LearnFlowServerErrors
+        expr: sum(increase(learnflow_http_requests_total{job="learnflow",status="5xx"}[5m])) >= 5
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: Repeated LearnFlow server errors
+          description: Inspect API logs and database readiness.
+      - alert: LearnFlowJobBacklog
+        expr: max(learnflow_jobs{job="learnflow",status="queued"}) > 100
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: LearnFlow job backlog is sustained
+          description: Check worker capacity, queue connectivity and provider latency.
