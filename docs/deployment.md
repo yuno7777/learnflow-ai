@@ -26,7 +26,7 @@ LLM_FALLBACK_PROVIDER=ollama        # keeps working through an OpenAI outage
 EMBEDDING_PROVIDER=openai
 SMTP_HOST=smtp.example.com          # unset means the mock adapter, which sends nothing
 PUBLIC_API_BASE_URL=https://learnflow.example.com
-NEXT_PUBLIC_API_URL=https://learnflow.example.com/api
+NEXT_PUBLIC_API_URL=https://learnflow.example.com
 CORS_ORIGINS=["https://learnflow.example.com"]
 RATE_LIMIT_PER_MINUTE=300
 
@@ -84,12 +84,55 @@ Building and pushing images:
 docker build -t registry.example.com/learnflow/api:v0.1.0    --target base   apps/api
 docker build -t registry.example.com/learnflow/worker:v0.1.0 --target worker apps/api
 docker build -t registry.example.com/learnflow/web:v0.1.0 \
-  --build-arg NEXT_PUBLIC_API_URL=https://learnflow.example.com/api apps/web
+  --build-arg NEXT_PUBLIC_API_URL=https://learnflow.example.com apps/web
 docker push registry.example.com/learnflow/{api,worker,web}:v0.1.0
 ```
 
 Then update the image references (`kustomize edit set image`, or a values file if you convert
 this to a Helm chart).
+
+## Staging promotion
+
+The CI workflow updates an **existing** staging installation only on a manual
+run from `main` with `deploy_staging` selected. Pushes and pull requests never
+promote images. Configure the following before the first run.
+
+1. Create a protected GitHub environment named `staging`, restrict deployments
+   to `main` and require review. Set its `STAGING_REGISTRY` variable to a repository
+   prefix such as `registry.example.com/learnflow`. Supply a trusted, standalone
+   kubeconfig as the raw multiline environment secret `STAGING_KUBECONFIG`.
+   Use a dedicated staging cluster with a context and namespace both named
+   `learnflow-staging`. Limit the identity to reading the migration Job and
+   getting, watching, listing and patching the three staging Deployments.
+2. Adapt the example manifests in an overlay. The default namespace and mutable
+   image tags do not pass staging preflight. Start with healthy `api`, `worker`
+   and `web` Deployments whose matching containers already reference immutable
+   images under the registry prefix, such as `.../api@sha256:...`. Keep recovery
+   images available. Configure image pull credentials and the API init
+   container's permission to wait on the migration Job.
+3. Build and publish the three release images using the reviewed commit. For the
+   browser build, set the staging API origin without a trailing `/api` because
+   the client adds `/api/v1`. Verify provenance and copy each digest from the
+   registry. The workflow consumes prebuilt images and does not attest their source.
+4. Verify a [backup](backup.md). Apply only backward-compatible migrations.
+   Recreate the staging `learnflow-migrate` Job with the selected API digest,
+   run `alembic upgrade head` and retain the completed Job. Check the Job even
+   for releases without schema changes. The controller checks completion and
+   exact image identity before modifying any Deployment.
+5. In Actions, run CI on `main`, select staging promotion and enter each full
+   `sha256:` digest. Review the recovery images in the log. CI gates deployment
+   on the build, integration, security and manifest jobs. The controller checks
+   each current rollout before updating API, worker and web in order. It waits
+   up to three minutes per rollout and verifies the resulting image.
+
+On failure, the controller attempts to restore changed images in reverse order
+and checks each recovery rollout. It skips conflicting third-party images and
+reports unresolved services. A failed run stays failed after recovery. If the
+runner is interrupted, inspect the actual Deployment images and rollout status
+before retrying. Restore recorded digests individually if necessary. Database
+changes are never reversed automatically. Worker availability is a Kubernetes
+signal only. Verify an end-to-end job and check the public staging login after
+promotion. No production cluster is targeted by this workflow.
 
 ## Scaling
 
