@@ -16,7 +16,17 @@ next token expiry.
 
 **Refresh tokens** are 48 bytes of `secrets.token_urlsafe`, stored only as a SHA-256 hash,
 valid 14 days, and **single use**: redemption sets `revoked_at`, so a replayed refresh token
-fails. The frontend runs refresh single-flight so concurrent 401s do not each burn a token.
+fails. Redemption is a conditional database update. Two concurrent requests cannot
+both rotate the same token. The frontend runs refresh single-flight so concurrent
+401s do not each burn a token.
+
+Migration `0007` binds new refresh tokens to the membership selected at login.
+Rotation reads its current role and rejects a removed membership or inactive
+organization. Joining the organization again creates a different membership.
+Tokens issued before this migration require signing in again on the next refresh.
+Existing access tokens keep their normal expiry. Apply the migration before
+deploying the new API and drain old API instances promptly. Downgrading the
+schema revokes outstanding refresh tokens.
 
 **Passwords** are bcrypt (cost 12) over a base64 SHA-256 pre-hash. bcrypt silently truncates
 at 72 bytes; pre-hashing means a long passphrase is not quietly cut down to its first 72
