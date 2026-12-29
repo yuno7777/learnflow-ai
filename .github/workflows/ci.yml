@@ -189,6 +189,10 @@ jobs:
       - name: Run a background job through real Redis and Postgres
         run: python ../../tests/arq_job_smoke.py
 
+      - name: Recover a lost delivery after PostgreSQL and Redis replica promotion
+        timeout-minutes: 8
+        run: python ../../tests/service_failover.py
+
       - name: Verify the schema is reachable and seed loads
         run: |
           mkdir -p /tmp/uploads /tmp/chroma

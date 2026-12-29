@@ -6,6 +6,34 @@ storage, configuration, secrets, database roles and grants on separate recovery
 plans. An S3 document path fails verification. A database requiring extensions
 absent from `postgres:16-alpine` also fails the rehearsal.
 
+## Rehearse queued job recovery after replica promotion
+
+From `apps/api`, with the API development environment active and Docker running
+Linux containers, run `python ../../tests/service_failover.py`. The drill uses
+four disposable containers, a unique Docker network and random loopback ports.
+It sets its own connection URLs, uses mock AI and runs migrations on a fresh
+database. It removes the containers, their anonymous volumes and the network on
+normal exit or assertion failure. Allow several minutes for the initial image pulls.
+
+The drill checks that a Redis replica has received a marker, saves a snapshot,
+then stops that replica before a new transformation is queued. It waits for the
+PostgreSQL standby to replay the committed job and dispatch record before killing
+both primaries. It promotes the standby, restarts and promotes the stale Redis
+replica, and reconnects the worker to the new endpoints.
+
+The promoted queue must retain the marker and lack the new delivery. With
+`ARQ_DEFER_DISPATCH=true` and `ARQ_DURABLE_CLAIMS=true`, the drill invokes the
+worker reconciliation function every 15 seconds. The normal one-minute eligibility
+delay applies. The original job must finish on its first attempt in the original
+organization, with a nonempty result and no outstanding lease. Timings start when
+the drill stops the primaries.
+
+This is a controlled promotion with explicit endpoint changes and a caught-up
+database. It does not measure automatic leader election, DNS propagation,
+database replication loss or recovery of external effects from running jobs.
+Keep interrupted attempts under review before replay. Validate these boundaries
+and your recovery objectives separately in the deployment environment.
+
 ## Prepare a backup host
 
 Run from the repository root with Python 3.11+, Docker, the PostgreSQL 16
