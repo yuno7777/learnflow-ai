@@ -147,7 +147,12 @@ promote images. Configure the following before the first run.
    up to three minutes per rollout and verifies the resulting image.
 
 On failure, the controller attempts to restore changed images in reverse order
-and checks each recovery rollout. It skips conflicting third-party images and
+and checks each recovery rollout. When a deployment exceeded its progress
+deadline, Kubernetes can briefly retain the failed condition after restoring
+the image. The controller allows up to 20 seconds for progress to resume
+before the normal rollout check. If the condition persists, it flags that
+service for inspection and continues restoring the others.
+It skips conflicting third-party images and
 reports unresolved services. A failed run stays failed after recovery. If the
 runner is interrupted, inspect the actual Deployment images and rollout status
 before retrying. Restore recorded digests individually if necessary. Database

@@ -127,6 +127,52 @@ class StagingTests(unittest.TestCase):
         self.assertEqual(cluster.live["worker"], images("c")["worker"])
         self.assertEqual(cluster.live["api"], images("a")["api"])
 
+    def exercise_deadline_recovery(self, *, stuck=False):
+        cluster = Cluster()
+        cluster.failure = "worker"
+        checks = []
+
+        def run(*args):
+            if args[0] == "wait":
+                self.assertEqual(args[1], "deployment/worker")
+                self.assertIn("--for=condition=Progressing=True", args)
+                self.assertIn("--timeout=20s", args)
+                self.assertEqual(cluster.live["worker"], images("a")["worker"])
+                checks.append("progress")
+                if stuck:
+                    raise TimeoutError("deployment never resumed progress")
+                return
+            if args[0] == "rollout" and cluster.changes == ["api", "worker", "worker"]:
+                if not checks:
+                    raise RuntimeError("previous rollout deadline still reported")
+                checks.append("rollout")
+            result = cluster(*args)
+            if args[:2] == ("get", "deployment/worker") and cluster.changes == [
+                "api",
+                "worker",
+            ]:
+                result["status"]["conditions"] = [
+                    {
+                        "type": "Progressing",
+                        "status": "False",
+                        "reason": "ProgressDeadlineExceeded",
+                    }
+                ]
+            return result
+
+        expected = "Recovery requires inspection: worker" if stuck else "rollout failed"
+        with self.assertRaisesRegex(RuntimeError, expected):
+            staging.release(run, images("b"))
+        self.assertEqual(checks, ["progress"] if stuck else ["progress", "rollout"])
+        self.assertEqual(cluster.live, images("a"))
+        self.assertEqual(cluster.changes, ["api", "worker", "worker", "api"])
+
+    def test_recovery_waits_for_failed_condition_to_clear_before_verifying(self):
+        self.exercise_deadline_recovery()
+
+    def test_stuck_recovery_reports_worker_and_still_restores_api(self):
+        self.exercise_deadline_recovery(stuck=True)
+
     def test_unsafe_inputs_never_start_rollout(self):
         for bad in ("web:latest", "other.example.com/web@sha256:" + "a" * 64):
             cluster = Cluster()
