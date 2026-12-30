@@ -307,12 +307,19 @@ jobs:
           python scripts/build_n8n_workflows.py
           git diff --exit-code infrastructure/kubernetes automation/n8n-workflows \
             || (echo "::error::Generated files are out of date — run the scripts and commit"; exit 1)
-      - name: kubectl dry-run
+      - name: Verify cluster tooling and render manifests
         run: |
-          curl -sLO "https://dl.k8s.io/release/$(curl -sL https://dl.k8s.io/release/stable.txt)/bin/linux/amd64/kubectl"
-          chmod +x kubectl
-          ./kubectl kustomize infrastructure/kubernetes > /dev/null
-          echo "kustomize build succeeded"
+          tools="$(mktemp -d "$RUNNER_TEMP/rollout.XXXXXX")"
+          curl -fsSL --retry 3 https://dl.k8s.io/release/v1.36.4/bin/linux/amd64/kubectl -o "$tools/kubectl"
+          curl -fsSL --retry 3 https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-amd64 -o "$tools/kind"
+          echo "8b8f088da2dab964f853b38464033b1be15ede2839eca751482357c45abdd05a  $tools/kubectl" | sha256sum -c -
+          echo "aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d  $tools/kind" | sha256sum -c -
+          chmod +x "$tools/kubectl" "$tools/kind"
+          "$tools/kubectl" kustomize infrastructure/kubernetes > /dev/null
+          echo "$tools" >> "$GITHUB_PATH"
+      - name: Rehearse promotion and rollback in disposable Kubernetes
+        timeout-minutes: 15
+        run: python -m ops.rollout_drill
 
   deploy:
     name: Promote staging images

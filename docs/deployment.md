@@ -91,6 +91,27 @@ docker push registry.example.com/learnflow/{api,worker,web}:v0.1.0
 Then update the image references (`kustomize edit set image`, or a values file if you convert
 this to a Helm chart).
 
+## Local Kubernetes rollback rehearsal
+
+From the repository root, run `python -m ops.rollout_drill` with Docker running
+Linux containers, kind 0.33.0 and kubectl 1.36 on PATH. CI runs the same command
+in the manifests job. The drill creates a single-node Kubernetes 1.36.4 cluster
+with a unique name and a temporary kubeconfig. It uses pinned BusyBox images
+for the three Deployments and a short-lived migration Job.
+
+The staging controller promotes all three images, repeats the release without
+changing any Deployment generation and rejects a mismatched migration image.
+The next release deliberately requests a missing worker image with pulls
+disabled. After the worker exceeds its progress deadline, the drill checks that
+the API and worker recovered their previous images and the web Deployment was
+untouched. It deletes the cluster on normal exit or test failure.
+
+If the process is forcibly stopped, check `kind get clusters` for the exact
+`lf-drill-` name printed at startup. Remove only that disposable cluster with
+`kind delete cluster --name <printed-name>` using a temporary kubeconfig.
+This rehearsal exercises Kubernetes rollout behavior. Application readiness,
+schema compatibility and backup restoration still need separate verification.
+
 ## Staging promotion
 
 The CI workflow updates an **existing** staging installation only on a manual
@@ -126,7 +147,12 @@ promote images. Configure the following before the first run.
    up to three minutes per rollout and verifies the resulting image.
 
 On failure, the controller attempts to restore changed images in reverse order
-and checks each recovery rollout. It skips conflicting third-party images and
+and checks each recovery rollout. When a deployment exceeded its progress
+deadline, Kubernetes can briefly retain the failed condition after restoring
+the image. The controller allows up to 20 seconds for progress to resume
+before the normal rollout check. If the condition persists, it flags that
+service for inspection and continues restoring the others.
+It skips conflicting third-party images and
 reports unresolved services. A failed run stays failed after recovery. If the
 runner is interrupted, inspect the actual Deployment images and rollout status
 before retrying. Restore recorded digests individually if necessary. Database

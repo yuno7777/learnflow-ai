@@ -52,6 +52,7 @@ class Revision:
     generation: int
     index: int
     image: str
+    deadline_exceeded: bool
 
 
 def inspect(run, name):
@@ -60,7 +61,15 @@ def inspect(run, name):
     if spec.get("paused") or spec.get("replicas", 1) < 1:
         raise RuntimeError(f"{name} is paused or scaled down")
     meta = resource["metadata"]
-    return Revision(meta["uid"], meta["generation"], *container(resource, name))
+    deadline_exceeded = any(
+        condition.get("type") == "Progressing"
+        and condition.get("status") == "False"
+        and condition.get("reason") == "ProgressDeadlineExceeded"
+        for condition in resource.get("status", {}).get("conditions", [])
+    )
+    return Revision(
+        meta["uid"], meta["generation"], *container(resource, name), deadline_exceeded
+    )
 
 
 def replace(run, name, previous, image):
@@ -125,6 +134,15 @@ def release(run, wanted):
                     raise RuntimeError("Concurrent update")
                 if current.image != old.image:
                     replace(run, name, current, old.image)
+                    if current.deadline_exceeded:
+                        # observedGeneration can advance before the controller clears
+                        # the failed revision's deadline. rollout status fails in that gap.
+                        run(
+                            "wait",
+                            f"deployment/{name}",
+                            "--for=condition=Progressing=True",
+                            "--timeout=20s",
+                        )
                 verify(run, name, old.uid, old.image)
             except Exception as error:  # noqa: BLE001 - continue recovery for other services
                 print(
